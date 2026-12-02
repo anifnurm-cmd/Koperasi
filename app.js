@@ -101,15 +101,24 @@ let IMPORT_WORKBOOK_SHEETS = [];
  * PROTEKSI ANTI-KLIK KANAN & ANTI-INSPECT ELEMENT
  * ============================================================================
  */
+/**
+ * ============================================================================
+ * PROTEKSI ANTI-KLIK KANAN & ANTI-INSPECT ELEMENT (BEBAS FALSE POSITIVE)
+ * ============================================================================
+ */
 function initProteksiAntiInspect() {
-  // 1. Blokir klik kanan (kecuali saat berada di dalam input/textarea bila perlu paste)
+  // Pastikan layar proteksi tidak pernah mengunci aplikasi akibat zoom/sidebar/toolbar
+  const shield = document.getElementById('devtoolsShield');
+  if (shield) shield.classList.remove('show');
+
+  // 1. Blokir klik kanan (kecuali di dalam kolom input/textarea agar tetap bisa paste)
   document.addEventListener('contextmenu', (e) => {
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     e.preventDefault();
   });
 
-  // 2. Blokir pintasan DevTools & View Source (F12, Ctrl+Shift+I/J/C, Ctrl+U, Cmd+Opt+I/J/C)
+  // 2. Blokir pintasan DevTools, View Source, & Save Page (F12, Ctrl+Shift+I/J/C/K, Ctrl+U, Ctrl+S)
   document.addEventListener('keydown', (e) => {
     const key = (e.key || '').toUpperCase();
     const ctrlOrMeta = e.ctrlKey || e.metaKey;
@@ -126,34 +135,15 @@ function initProteksiAntiInspect() {
     }
   }, true);
 
-  // 3. Blokir drag gambar/elemen
+  // 3. Blokir drag gambar/elemen antarmuka
   document.addEventListener('dragstart', (e) => {
     if (e.target && e.target.tagName !== 'INPUT') e.preventDefault();
   });
-
-  // 4. Deteksi DevTools terbuka di desktop (abaikan layar HP agar tidak bentrok keyboard virtual)
-  window.addEventListener('resize', () => cekStatusDevTools(false));
-  setInterval(() => cekStatusDevTools(false), 1800);
 }
 
-function cekStatusDevTools(manualTrigger) {
+function cekStatusDevTools() {
   const shield = document.getElementById('devtoolsShield');
-  if (!shield) return;
-  const isTouchMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || window.screen.width < 768;
-  if (isTouchMobile) {
-    shield.classList.remove('show');
-    return;
-  }
-
-  const threshold = 165;
-  const widthDiff = Math.abs(window.outerWidth - window.innerWidth);
-  const heightDiff = Math.abs(window.outerHeight - window.innerHeight);
-  const terbuka = (widthDiff > threshold) || (heightDiff > threshold);
-
-  shield.classList.toggle('show', terbuka);
-  if (manualTrigger && !terbuka) {
-    showToast('Panel inspeksi tertutup. Akses dipulihkan.', 'success');
-  }
+  if (shield) shield.classList.remove('show');
 }
 
 /**
