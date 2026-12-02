@@ -1,24 +1,26 @@
 /**
  * ============================================================================
- * SISTEM MANAJEMEN KOPERASI PEGAWAI MADRASAH — V5.1 FINAL (GITHUB PAGES)
- * Arsitektur: Frontend Statis HTTPS + Backend Container Google Sheet (doPost)
- * Fitur: Live Barcode Scanner Auto-Enhance + Digital Zoom + Switch Kamera &
- *        Senter, Searchable Dropdown (Tom Select), Toast/Confirm In-App, Excel
+ * SISTEM MANAJEMEN KOPERASI PEGAWAI MADRASAH — V6 FINAL (GITHUB PAGES)
+ * Fitur V6: Enhance Kamera Default Mati, Tunai/Bon + Verifikasi Bayar,
+ *           Link Deployment Dalam Pengelola, Anti-Inspect/Anti-Klik Kanan,
+ *           Indikator Overflow Tab, Kasir HP 1 Layar & Tanggal Manual Admin,
+ *           Scan Nota Kulakan AI, & Export/Import Excel Multi-Sheet (.xlsx)
  * ============================================================================
  */
 
-// >>> ISI URL WEB APP APPS SCRIPT ANDA DI SINI (BERAKHIRAN /exec) <<<
-// Contoh: 'https://script.google.com/macros/s/AKfycbxxxxxxxxxxxxxxxx/exec'
+// URL default Web App Apps Script Anda (dipertahankan dari versi sebelumnya)
 const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbxZr1KLtzkby3CnYaOnpUpLn1fkpCgpk9didAaRR_ofRU9iWm78m5AWsnHBqvxyZ-7rPw/exec';
 const API_URL_STORAGE_KEY = 'KOPERASI_V5_API_URL';
+const LAST_MANUAL_DATE_KEY = 'KOPERASI_V6_LAST_MANUAL_DATE';
 
 /**
  * ============================================================================
- * STATE GLOBAL, REGISTRY TOM SELECT & STATE LIVE SCANNER
+ * STATE GLOBAL, REGISTRY TOM SELECT, SCANNER & NOTA AI
  * ============================================================================
  */
 let STATE = {
   isAdmin: false,
+  perluMigrasiV6: false,
   periodeBulan: '',
   tahunPilih: '',
   barangList: [],
@@ -27,10 +29,13 @@ let STATE = {
   rekapWajib: [],
   rekapSHU: [],
   riwayatTransaksi: [],
+  daftarVerifikasi: [],
   rekapBonBulanan: [],
+  rekapBonSemua: [],
   logOperasional: [],
   logSimpanan: [],
   logOpname: [],
+  riwayatHarga: [],
   ringkasanSHU: {},
   config: {
     NAMA_KOPERASI: 'Koperasi Pegawai Madrasah',
@@ -42,7 +47,8 @@ let STATE = {
     TAMPILKAN_WAJIB_PUBLIK: 'YA',
     TAMPILKAN_INFO_WAJIB_KASIR: 'YA',
     PESAN_WA_WAJIB: '',
-    PESAN_WA_BON: ''
+    PESAN_WA_BON: '',
+    HAS_GEMINI_API_KEY: false
   }
 };
 
@@ -50,7 +56,7 @@ let PIN_PENGELOLA_AKTIF = '';
 let KERANJANG = [];
 let isBusy = false;
 
-// Registry Tom Select (Searchable Dropdown untuk Pegawai & Barang)
+// Registry Tom Select (Searchable Dropdown)
 const TS = {
   posAnggota: null,
   posPilihBarang: null,
@@ -59,18 +65,18 @@ const TS = {
   simpAnggota: null
 };
 
-// State Live Barcode Scanner + Auto-Enhance V5.1 (Jeda 1 Detik + Beep + Zoom)
+// State Live Barcode Scanner (Auto-Enhance DEFAULT MATI & Zoom 1x)
 let liveStream = null;
 let liveVideoEl = null;
 let scanLoopTimer = null;
 let scanSessionId = 0;
 let isDecodingFrame = false;
 let decodePassCounter = 0;
-let activeScannerMode = null;
+let activeScannerMode = null; // 'POS' | 'KULAK' | 'NOTA'
 let activeCameraId = null;
 let isCameraTransitioning = false;
 let isTorchOn = false;
-let autoEnhanceAktif = true;
+let autoEnhanceAktif = false; // DEFAULT MATI
 let digitalZoomLevel = 1;
 let lastScanTimestamp = 0;
 let audioCtx = null;
@@ -81,9 +87,104 @@ let enhanceCanvas = null;
 let enhanceCtx = null;
 const SCAN_COOLDOWN_MS = 1000;
 
+// State Scan Nota Kulakan AI (Tidak Disimpan di Server)
+let NOTA_IMAGE_BASE64 = '';
+let NOTA_IMAGE_MIME = 'image/jpeg';
+let NOTA_ITEMS = [];
+let NOTA_SCAN_TARGET_INDEX = -1;
+
+// State Preview Import Excel Multi-Sheet
+let IMPORT_WORKBOOK_SHEETS = [];
+
 /**
  * ============================================================================
- * KLIEN API GOOGLE SHEET CONTAINER (BEBAS CORS & ANTI MULTI-AKUN GOOGLE)
+ * PROTEKSI ANTI-KLIK KANAN & ANTI-INSPECT ELEMENT
+ * ============================================================================
+ */
+function initProteksiAntiInspect() {
+  // 1. Blokir klik kanan (kecuali saat berada di dalam input/textarea bila perlu paste)
+  document.addEventListener('contextmenu', (e) => {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    e.preventDefault();
+  });
+
+  // 2. Blokir pintasan DevTools & View Source (F12, Ctrl+Shift+I/J/C, Ctrl+U, Cmd+Opt+I/J/C)
+  document.addEventListener('keydown', (e) => {
+    const key = (e.key || '').toUpperCase();
+    const ctrlOrMeta = e.ctrlKey || e.metaKey;
+    const isF12 = key === 'F12' || e.keyCode === 123;
+    const isInspectShortcut =
+      (ctrlOrMeta && e.shiftKey && ['I', 'J', 'C', 'K'].includes(key)) ||
+      (ctrlOrMeta && key === 'U') ||
+      (ctrlOrMeta && key === 'S');
+
+    if (isF12 || isInspectShortcut) {
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+  }, true);
+
+  // 3. Blokir drag gambar/elemen
+  document.addEventListener('dragstart', (e) => {
+    if (e.target && e.target.tagName !== 'INPUT') e.preventDefault();
+  });
+
+  // 4. Deteksi DevTools terbuka di desktop (abaikan layar HP agar tidak bentrok keyboard virtual)
+  window.addEventListener('resize', () => cekStatusDevTools(false));
+  setInterval(() => cekStatusDevTools(false), 1800);
+}
+
+function cekStatusDevTools(manualTrigger) {
+  const shield = document.getElementById('devtoolsShield');
+  if (!shield) return;
+  const isTouchMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || window.screen.width < 768;
+  if (isTouchMobile) {
+    shield.classList.remove('show');
+    return;
+  }
+
+  const threshold = 165;
+  const widthDiff = Math.abs(window.outerWidth - window.innerWidth);
+  const heightDiff = Math.abs(window.outerHeight - window.innerHeight);
+  const terbuka = (widthDiff > threshold) || (heightDiff > threshold);
+
+  shield.classList.toggle('show', terbuka);
+  if (manualTrigger && !terbuka) {
+    showToast('Panel inspeksi tertutup. Akses dipulihkan.', 'success');
+  }
+}
+
+/**
+ * ============================================================================
+ * INDIKATOR OVERFLOW TAB NAVIGASI (KIRI & KANAN)
+ * ============================================================================
+ */
+function updateIndikatorOverflowTab() {
+  const wrapper = document.getElementById('navScrollWrapper');
+  const nav = document.getElementById('mainTab');
+  if (!wrapper || !nav) return;
+
+  const maxScroll = Math.max(0, nav.scrollWidth - nav.clientWidth);
+  const hasLeft = nav.scrollLeft > 6;
+  const hasRight = maxScroll > 6 && nav.scrollLeft < (maxScroll - 6);
+
+  wrapper.classList.toggle('has-left', hasLeft);
+  wrapper.classList.toggle('has-right', hasRight);
+}
+
+function geserTabNav(arah) {
+  const nav = document.getElementById('mainTab');
+  if (!nav) return;
+  const step = Math.max(180, Math.round(nav.clientWidth * 0.55));
+  nav.scrollBy({ left: arah * step, behavior: 'smooth' });
+  setTimeout(updateIndikatorOverflowTab, 320);
+}
+
+/**
+ * ============================================================================
+ * KLIEN API GOOGLE SHEET CONTAINER (LINK DEPLOYMENT KHUSUS DALAM PENGELOLA)
  * ============================================================================
  */
 function getApiUrl() {
@@ -99,7 +200,7 @@ async function callServer(action, ...args) {
   const url = getApiUrl();
   if (!url) {
     tampilkanBannerApi(true);
-    throw new Error('URL Server Google Sheet belum diatur. Klik ikon rantai di kanan atas untuk menghubungkan.');
+    throw new Error('URL Server Google Sheet belum diatur. Login Pengelola lalu atur di Panel Admin.');
   }
 
   let response;
@@ -109,14 +210,12 @@ async function callServer(action, ...args) {
       mode: 'cors',
       credentials: 'omit',
       redirect: 'follow',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8'
-      },
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ action, args })
     });
   } catch (netErr) {
     throw new Error(
-      'Gagal terhubung ke Apps Script (CORS/Jaringan). Pastikan: (1) Deployment memakai New version Code.gs V5, (2) Who has access = Anyone, (3) URL berakhiran /exec.'
+      'Gagal terhubung ke Apps Script. Pastikan Deployment menggunakan New version Code.gs V6, akses = Anyone, dan URL berakhiran /exec.'
     );
   }
 
@@ -126,9 +225,9 @@ async function callServer(action, ...args) {
     json = JSON.parse(rawText);
   } catch (parseErr) {
     if (/accounts\.google\.com|ServiceLogin|<!DOCTYPE html/i.test(rawText)) {
-      throw new Error('Server mengembalikan halaman HTML/Login. Pastikan Deploy menggunakan New version Code.gs V5 dengan akses "Anyone".');
+      throw new Error('Server mengembalikan halaman Login. Pastikan Deploy Code.gs V6 diatur: Execute as = Me, Who has access = Anyone.');
     }
-    throw new Error('Respons server tidak valid. Pastikan Code.gs V5 sudah di-deploy sebagai versi terbaru.');
+    throw new Error('Respons server tidak valid. Pastikan Code.gs V6 sudah di-deploy sebagai versi terbaru.');
   }
 
   if (!json || json.ok !== true) {
@@ -144,20 +243,12 @@ function tampilkanBannerApi(tampil) {
   banner.classList.toggle('d-flex', tampil);
 }
 
-function bukaModalApiConfig() {
-  const inp = document.getElementById('inputApiUrl');
-  const statusEl = document.getElementById('txtStatusApiModal');
-  if (inp) inp.value = getApiUrl();
-  if (statusEl) {
-    statusEl.innerText = DEFAULT_API_URL
-      ? 'URL default tertanam di app.js. Anda tetap dapat menimpanya sementara pada perangkat ini.'
-      : 'Belum ada URL default di app.js. Tempelkan URL Web App (/exec) dari Google Apps Script Anda.';
+async function simpanApiConfigAdmin() {
+  if (!STATE.isAdmin) {
+    showToast('Hanya pengelola yang dapat mengubah URL deployment.', 'danger');
+    return;
   }
-  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalApiConfig')).show();
-}
-
-async function simpanApiConfig() {
-  const inp = document.getElementById('inputApiUrl');
+  const inp = document.getElementById('adminApiUrlInput');
   const url = (inp ? inp.value : '').trim();
   if (!isValidApiUrl(url)) {
     showToast('URL tidak valid. Harus diawali https://script.google.com/macros/s/... dan diakhiri /exec', 'warning');
@@ -166,21 +257,20 @@ async function simpanApiConfig() {
 
   localStorage.setItem(API_URL_STORAGE_KEY, url);
   tampilkanBannerApi(false);
-  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalApiConfig')).hide();
-  showToast('URL server disimpan. Menghubungkan ke Google Sheet...', 'info');
-  await muatData('Menghubungkan ke server koperasi...');
+  showToast('URL deployment disimpan di perangkat ini. Menghubungkan ulang...', 'info');
+  await muatData('Menghubungkan ke server deployment...');
 }
 
 function resetApiConfigDefault() {
+  if (!STATE.isAdmin) return;
   localStorage.removeItem(API_URL_STORAGE_KEY);
-  const inp = document.getElementById('inputApiUrl');
+  const inp = document.getElementById('adminApiUrlInput');
   if (inp) inp.value = DEFAULT_API_URL || '';
   if (DEFAULT_API_URL) {
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalApiConfig')).hide();
-    showToast('Kembali menggunakan URL default.', 'info');
+    showToast('Kembali menggunakan URL deployment default dari app.js.', 'info');
     muatData();
   } else {
-    showToast('Konfigurasi lokal dibersihkan. Silakan masukkan URL Web App baru.', 'warning');
+    showToast('URL lokal dihapus. Masukkan URL Web App (/exec) baru.', 'warning');
   }
 }
 
@@ -196,19 +286,21 @@ function getLocalYearMonth() {
   return `${y}-${m}`;
 }
 
+function getLocalDateStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 window.addEventListener('DOMContentLoaded', () => {
-  // Mendukung parameter ?api=... di URL agar mudah dibagikan siap pakai
-  const params = new URLSearchParams(window.location.search);
-  const apiParam = params.get('api');
-  if (apiParam && isValidApiUrl(apiParam)) {
-    localStorage.setItem(API_URL_STORAGE_KEY, apiParam.trim());
-    window.history.replaceState({}, document.title, window.location.pathname);
-  }
+  initProteksiAntiInspect();
 
   const blnNow = getLocalYearMonth();
   const thnNow = new Date().getFullYear();
 
-  ['filterBulanInput', 'filterBulanRiwayat', 'filterBulanBon', 'opsBulan', 'simpBulan', 'simpMassalBulan'].forEach(id => {
+  ['filterBulanInput', 'filterBulanVerif', 'filterBulanRiwayat', 'opsBulan', 'simpBulan', 'simpMassalBulan'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = blnNow;
   });
@@ -218,14 +310,38 @@ window.addEventListener('DOMContentLoaded', () => {
     if (el) el.value = thnNow;
   });
 
+  const inpTglManual = document.getElementById('posTanggalManual');
+  if (inpTglManual) inpTglManual.value = getLocalDateStr();
+
   initSearchableDropdowns();
 
-  // Matikan live scanner otomatis saat berpindah tab
+  // Pantau overflow tab kiri/kanan saat scroll & resize
+  const mainTab = document.getElementById('mainTab');
+  if (mainTab) {
+    mainTab.addEventListener('scroll', updateIndikatorOverflowTab, { passive: true });
+  }
+  window.addEventListener('resize', updateIndikatorOverflowTab);
+  setTimeout(updateIndikatorOverflowTab, 120);
+
+  // Matikan live scanner otomatis saat berpindah tab + pusatkan tab aktif ke dalam viewport
   document.querySelectorAll('#mainTab button[data-bs-toggle="pill"]').forEach(btn => {
-    btn.addEventListener('shown.bs.tab', () => {
+    btn.addEventListener('shown.bs.tab', (ev) => {
       if (liveStream) hentikanScannerKamera();
+      if (ev.target && ev.target.scrollIntoView) {
+        ev.target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      }
+      setTimeout(updateIndikatorOverflowTab, 260);
     });
   });
+
+  // Matikan kamera otomatis jika Modal Scan Barcode Nota ditutup
+  const modalScanNotaEl = document.getElementById('modalScanNotaBarcode');
+  if (modalScanNotaEl) {
+    modalScanNotaEl.addEventListener('hidden.bs.modal', () => {
+      if (activeScannerMode === 'NOTA') hentikanScannerKamera();
+      NOTA_SCAN_TARGET_INDEX = -1;
+    });
+  }
 
   // Auto-fokus kolom PIN saat modal login pengelola dibuka
   const modalPinEl = document.getElementById('modalPinAdmin');
@@ -239,14 +355,12 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Kembalikan tampilan layar hanya setelah dialog cetak selesai
   window.addEventListener('afterprint', () => {
     document.body.classList.remove('mode-print-slip', 'mode-print-barcode');
   });
 
   if (!getApiUrl()) {
     tampilkanBannerApi(true);
-    bukaModalApiConfig();
   } else {
     tampilkanBannerApi(false);
     muatData();
@@ -290,13 +404,12 @@ function initSearchableDropdowns() {
   const renderBarangItem = (data, escape) => `
     <div><strong>${escape(data.nama)}</strong> <span class="text-muted small">(${formatRp(data.hargaJual)})</span></div>`;
 
-  // 1. Searchable Dropdown Pegawai di Kasir POS
   TS.posAnggota = new TomSelect('#posAnggota', {
     valueField: 'id',
     labelField: 'nama',
     searchField: ['nama', 'jabatan', 'nip', 'id'],
     maxOptions: 500,
-    placeholder: 'Ketik nama, jabatan, atau NIP pegawai...',
+    placeholder: 'Ketik nama pegawai...',
     allowEmptyOption: true,
     render: {
       option: renderPegawaiOption,
@@ -306,13 +419,12 @@ function initSearchableDropdowns() {
     onChange: () => cekStatusWajibAnggota()
   });
 
-  // 2. Searchable Dropdown Barang Manual di Kasir POS
   TS.posPilihBarang = new TomSelect('#posPilihBarang', {
     valueField: 'barcode',
     labelField: 'nama',
     searchField: ['nama', 'barcode', 'kategori'],
     maxOptions: 500,
-    placeholder: 'Ketik nama barang, barcode, atau kategori...',
+    placeholder: 'Cari nama barang / ketik barcode...',
     render: {
       option: renderBarangOption,
       item: renderBarangItem,
@@ -326,7 +438,6 @@ function initSearchableDropdowns() {
     }
   });
 
-  // 3. Searchable Dropdown Restok Cepat di Tab Kulakan
   TS.kulakCariBarang = new TomSelect('#kulakCariBarang', {
     valueField: 'barcode',
     labelField: 'nama',
@@ -349,7 +460,6 @@ function initSearchableDropdowns() {
   });
   TS.kulakCariBarang.wrapper.classList.add('ts-sm');
 
-  // 4. Searchable Dropdown Cetak Stiker Barcode Mandiri
   TS.selBarcodeBarang = new TomSelect('#selBarcodeBarang', {
     valueField: 'barcode',
     labelField: 'nama',
@@ -368,7 +478,6 @@ function initSearchableDropdowns() {
   });
   TS.selBarcodeBarang.wrapper.classList.add('ts-sm');
 
-  // 5. Searchable Dropdown Pegawai di Tab Simpanan Anggota
   TS.simpAnggota = new TomSelect('#simpAnggota', {
     valueField: 'id',
     labelField: 'nama',
@@ -399,7 +508,7 @@ function segarkanTomSelect(instance, options, pertahankanNilai = false) {
 
 /**
  * ============================================================================
- * ENGINE NOTIFIKASI IN-APP (TOAST + MODAL KONFIRMASI — ZERO ALERT/CONFIRM)
+ * ENGINE NOTIFIKASI IN-APP (TOAST + MODAL KONFIRMASI)
  * ============================================================================
  */
 function setBusy(aktif, pesan = 'Menyinkronkan data koperasi...') {
@@ -490,7 +599,7 @@ function tanyaKonfirmasi(pesan, opsi = {}) {
 
 /**
  * ============================================================================
- * UTILITAS UMUM (FORMAT RUPIAH, ESCAPE HTML/JS, AUDIO BEEP, SINKRON FILTER)
+ * UTILITAS UMUM
  * ============================================================================
  */
 function formatRp(angka) {
@@ -537,14 +646,12 @@ function playBeep(frekuensi = 1050, durasiMs = 110) {
     gain.connect(audioCtx.destination);
     osc.start();
     osc.stop(audioCtx.currentTime + durasiMs / 1000);
-  } catch (e) {
-    // Abaikan jika perangkat dalam mode senyap
-  }
+  } catch (e) {}
 }
 
 function sinkronFilterBulan(val) {
   if (!val) return;
-  ['filterBulanInput', 'filterBulanRiwayat', 'filterBulanBon'].forEach(id => {
+  ['filterBulanInput', 'filterBulanVerif', 'filterBulanRiwayat'].forEach(id => {
     const el = document.getElementById(id);
     if (el && el.value !== val) el.value = val;
   });
@@ -616,6 +723,12 @@ async function prosesLoginAdmin() {
 function logoutAdmin() {
   PIN_PENGELOLA_AKTIF = '';
   if (liveStream) hentikanScannerKamera();
+  // Reset saklar tanggal manual kasir saat pengelola keluar
+  const chkTgl = document.getElementById('chkPosTanggalManual');
+  if (chkTgl) {
+    chkTgl.checked = false;
+    toggleTanggalManualPos();
+  }
   bukaTab('btn-tab-kasir');
   showToast('Mode Pengelola telah dikunci kembali ke Mode Kasir.', 'info');
   muatData('Mengunci sesi pengelola...');
@@ -636,19 +749,30 @@ function aturVisibilitasMenu(data) {
   document.getElementById('btnLogoutAdmin').classList.toggle('d-none', !isAdmin);
 
   const badge = document.getElementById('badgeMode');
-  if (isAdmin) {
-    badge.className = 'badge bg-warning text-dark fw-bold px-3 py-2 rounded-pill';
-    badge.innerHTML = '<i class="bi bi-shield-check me-1"></i> Mode Pengelola';
-  } else {
-    badge.className = 'badge bg-white text-success fw-semibold px-3 py-2 rounded-pill';
-    badge.innerHTML = '<i class="bi bi-cart3 me-1"></i> Mode Kasir';
+  if (badge) {
+    if (isAdmin) {
+      badge.className = 'badge bg-warning text-dark fw-bold px-2 px-sm-3 py-1 py-sm-2 rounded-pill d-none d-sm-inline-flex align-items-center';
+      badge.innerHTML = '<i class="bi bi-shield-check me-1"></i> Pengelola';
+    } else {
+      badge.className = 'badge bg-white text-success fw-semibold px-2 px-sm-3 py-1 py-sm-2 rounded-pill d-none d-sm-inline-flex align-items-center';
+      badge.innerHTML = '<i class="bi bi-cart3 me-1"></i> Mode Kasir';
+    }
   }
 
+  // Banner saran migrasi V5 -> V6
+  const bannerMig = document.getElementById('bannerMigrasiV6');
+  if (bannerMig) {
+    const showMig = isAdmin && Boolean(data.perluMigrasiV6);
+    bannerMig.classList.toggle('d-none', !showMig);
+    bannerMig.classList.toggle('d-flex', showMig);
+  }
+
+  // Banner stok menipis
   const banner = document.getElementById('bannerStokMenipis');
   if (isAdmin && data.stokMenipis && data.stokMenipis.length > 0) {
     const contoh = data.stokMenipis.slice(0, 3).map(b => `${b.nama} (${b.stok})`).join(', ');
-    const sisa = data.stokMenipis.length > 3 ? ` dan ${data.stokMenipis.length - 3} barang lainnya` : '';
-    document.getElementById('txtRingkasanMenipis').innerText = `${data.stokMenipis.length} barang perlu kulakan: ${contoh}${sisa}.`;
+    const sisa = data.stokMenipis.length > 3 ? ` +${data.stokMenipis.length - 3} lainnya` : '';
+    document.getElementById('txtRingkasanMenipis').innerText = `${data.stokMenipis.length} barang: ${contoh}${sisa}.`;
     banner.classList.remove('d-none');
     banner.classList.add('d-flex');
   } else {
@@ -668,7 +792,38 @@ function aturVisibilitasMenu(data) {
     document.getElementById('setPesanWaWajib').value = cfg.PESAN_WA_WAJIB || '';
     document.getElementById('setPesanWaBon').value = cfg.PESAN_WA_BON || '';
     document.getElementById('setPinBaru').value = '';
+
+    // Status Gemini API Key (untuk Scan Nota AI)
+    const hasKey = Boolean(cfg.HAS_GEMINI_API_KEY);
+    const badgeGem = document.getElementById('badgeStatusGeminiAdmin');
+    const badgeNota = document.getElementById('badgeStatusAiNota');
+    if (badgeGem) {
+      badgeGem.className = hasKey ? 'badge badge-soft-success' : 'badge badge-soft-warning';
+      badgeGem.innerText = hasKey ? 'Key Tersimpan' : 'Belum Diatur';
+    }
+    if (badgeNota) {
+      badgeNota.className = hasKey ? 'badge badge-soft-success' : 'badge badge-soft-warning';
+      badgeNota.innerText = hasKey ? 'AI Siap' : 'Atur API Key di Panel Admin';
+    }
+    const inpGem = document.getElementById('setGeminiApiKey');
+    const chkDelGem = document.getElementById('chkHapusGeminiKey');
+    if (inpGem) inpGem.value = '';
+    if (chkDelGem) chkDelGem.checked = false;
+
+    // Link Deployment (di dalam Panel Admin)
+    const inpApiAdmin = document.getElementById('adminApiUrlInput');
+    const txtApiAdmin = document.getElementById('txtStatusApiAdmin');
+    if (inpApiAdmin) inpApiAdmin.value = getApiUrl();
+    if (txtApiAdmin) {
+      const isCustom = Boolean((localStorage.getItem(API_URL_STORAGE_KEY) || '').trim());
+      txtApiAdmin.innerText = isCustom
+        ? 'Menggunakan URL kustom tersimpan di perangkat ini.'
+        : 'Menggunakan URL default dari app.js.';
+    }
   }
+
+  // Perbarui indikator overflow tab kiri/kanan karena jumlah tab admin berubah
+  setTimeout(updateIndikatorOverflowTab, 80);
 }
 
 function renderApp(data) {
@@ -677,32 +832,31 @@ function renderApp(data) {
 
   const namaKop = data.config.NAMA_KOPERASI || 'Koperasi Pegawai Madrasah';
   document.getElementById('txtNamaKoperasi').innerText = namaKop;
-  document.title = `${namaKop} — Sistem Terpadu V5.1`;
+  document.title = `${namaKop} — Sistem Terpadu V6`;
   document.getElementById('txtTargetWajibLabel').innerText = formatRp(data.config.WAJIB_BELANJA_BULANAN);
   aturVisibilitasMenu(data);
 
-  // 1. Segarkan Searchable Dropdown Pegawai Aktif
+  // Segarkan Tom Select
   const pegawaiAktif = (data.anggotaList || []).filter(a => a.status === 'Aktif');
-  segarkanTomSelect(TS.posAnggota, pegawaiAktif, true);
+  const daftarPegawaiKasir = data.isAdmin ? (data.anggotaList || []) : pegawaiAktif;
+  segarkanTomSelect(TS.posAnggota, daftarPegawaiKasir, true);
   segarkanTomSelect(TS.simpAnggota, pegawaiAktif, true);
   cekStatusWajibAnggota();
 
-  // 2. Segarkan Searchable Dropdown Barang
   const semuaBarang = data.barangList || [];
   segarkanTomSelect(TS.posPilihBarang, semuaBarang, false);
   segarkanTomSelect(TS.kulakCariBarang, semuaBarang, false);
   segarkanTomSelect(TS.selBarcodeBarang, semuaBarang, true);
 
-  // 3. Render Tab Wajib Belanja & SHU
   renderTabelWajibBelanja();
   renderTabSHU();
 
-  // 4. Render Modul Khusus Pengelola (Part 3B)
   if (data.isAdmin) {
+    renderTabVerifikasi();
     renderTabelRiwayat();
-    renderTabBon();
     renderTabKeuangan();
     renderMasterBarang();
+    renderRiwayatHarga();
     renderMasterAnggota();
     renderStokMenipis();
     renderLogOpname();
@@ -711,9 +865,56 @@ function renderApp(data) {
 
 /**
  * ============================================================================
- * MODUL 1: KASIR BELANJA (POS) & CEK WAJIB BELANJA
+ * MODUL 1: KASIR BELANJA (HP 1 LAYAR, TUNAI/BON, TANGGAL MANUAL ADMIN)
  * ============================================================================
  */
+function pilihMetodeBayar(metode) {
+  const clean = metode === 'Bon' ? 'Bon' : 'Tunai';
+  const hidden = document.getElementById('posMetode');
+  const btnTunai = document.getElementById('btnMetodeTunai');
+  const btnBon = document.getElementById('btnMetodeBon');
+  if (hidden) hidden.value = clean;
+  if (btnTunai) btnTunai.className = clean === 'Tunai' ? 'pay-toggle-btn active-tunai' : 'pay-toggle-btn';
+  if (btnBon) btnBon.className = clean === 'Bon' ? 'pay-toggle-btn active-bon' : 'pay-toggle-btn';
+}
+
+function toggleTanggalManualPos() {
+  const chk = document.getElementById('chkPosTanggalManual');
+  const wrap = document.getElementById('wrapPosTanggalManual');
+  const inp = document.getElementById('posTanggalManual');
+  const badge = document.getElementById('badgeInfoTglPos');
+  if (!chk || !wrap || !inp) return;
+
+  if (chk.checked) {
+    // Otomatis ke tanggal terakhir input manual (atau hari ini jika belum pernah)
+    const lastManual = localStorage.getItem(LAST_MANUAL_DATE_KEY) || getLocalDateStr();
+    inp.value = lastManual;
+    wrap.classList.remove('d-none');
+    if (badge) {
+      badge.className = 'badge badge-soft-primary';
+      badge.innerText = 'Tgl Manual: ' + lastManual;
+    }
+  } else {
+    inp.value = getLocalDateStr();
+    wrap.classList.add('d-none');
+    if (badge) {
+      badge.className = 'badge badge-soft-secondary';
+      badge.innerText = 'Hari Ini';
+    }
+  }
+}
+
+function simpanPreferensiTglManual() {
+  const inp = document.getElementById('posTanggalManual');
+  const badge = document.getElementById('badgeInfoTglPos');
+  if (!inp || !inp.value) return;
+  localStorage.setItem(LAST_MANUAL_DATE_KEY, inp.value);
+  if (badge) {
+    badge.className = 'badge badge-soft-primary';
+    badge.innerText = 'Tgl Manual: ' + inp.value;
+  }
+}
+
 function getSelectedPosAnggotaId() {
   return TS.posAnggota ? String(TS.posAnggota.getValue() || '') : (document.getElementById('posAnggota').value || '');
 }
@@ -734,11 +935,11 @@ function cekStatusWajibAnggota() {
 
   box.classList.remove('d-none');
   if (rekap.kurangWajib === 0) {
-    box.className = 'alert alert-success py-2 px-3 small mb-2';
-    box.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i> Belanja bulan ini: <strong class="num">${formatRp(rekap.belanjaBulanIni)}</strong> (Wajib bulanan sudah terpenuhi).`;
+    box.className = 'alert alert-success py-1 px-2 small mb-0';
+    box.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i> Wajib bulan ini terpenuhi (<strong class="num">${formatRp(rekap.belanjaBulanIni)}</strong>).`;
   } else {
-    box.className = 'alert alert-warning py-2 px-3 small mb-2';
-    box.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i> Belanja bulan ini: <strong class="num">${formatRp(rekap.belanjaBulanIni)}</strong>. Kurang <strong class="num">${formatRp(rekap.kurangWajib)}</strong> dari wajib bulanan.`;
+    box.className = 'alert alert-warning py-1 px-2 small mb-0';
+    box.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i> Bulan ini <strong class="num">${formatRp(rekap.belanjaBulanIni)}</strong> · Kurang <strong class="num">${formatRp(rekap.kurangWajib)}</strong>.`;
   }
 }
 
@@ -770,9 +971,13 @@ function tambahKeKeranjangManual(dariKamera = false) {
     return;
   }
 
+  const chkManual = document.getElementById('chkPosTanggalManual');
+  const chkPotong = document.getElementById('chkPosPotongStok');
+  const wajibCekStok = !(STATE.isAdmin && chkManual && chkManual.checked && chkPotong && !chkPotong.checked);
+
   const existing = KERANJANG.find(k => k.barcode === kode);
   const totalQtyBaru = (existing ? existing.qty : 0) + qty;
-  if (totalQtyBaru > brg.stok) {
+  if (wajibCekStok && totalQtyBaru > brg.stok) {
     playBeep(320, 220);
     if (dariKamera) setStatusLiveScan('POS', `Stok "${brg.nama}" tersisa ${brg.stok} unit!`, true);
     showToast(`Stok "${brg.nama}" hanya tersisa ${brg.stok} unit.`, 'warning');
@@ -807,10 +1012,13 @@ function ubahQtyKeranjang(index, delta) {
   if (!item) return;
   const brg = (STATE.barangList || []).find(b => b.barcode === item.barcode);
   const nextQty = item.qty + delta;
+  const chkManual = document.getElementById('chkPosTanggalManual');
+  const chkPotong = document.getElementById('chkPosPotongStok');
+  const wajibCekStok = !(STATE.isAdmin && chkManual && chkManual.checked && chkPotong && !chkPotong.checked);
 
   if (nextQty <= 0) {
     KERANJANG.splice(index, 1);
-  } else if (brg && nextQty > brg.stok) {
+  } else if (wajibCekStok && brg && nextQty > brg.stok) {
     showToast(`Melebihi stok tersedia (${brg.stok} unit).`, 'warning');
   } else {
     item.qty = nextQty;
@@ -831,9 +1039,9 @@ function renderKeranjang() {
   if (KERANJANG.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="5" class="text-center text-muted py-5">
-          <i class="bi bi-upc-scan fs-2 d-block mb-2 opacity-50"></i>
-          Belum ada barang. Pindai barcode atau cari barang di sebelah kiri.
+        <td colspan="5" class="text-center text-muted py-4 cart-empty-cell">
+          <i class="bi bi-upc-scan fs-4 d-block mb-1 opacity-50"></i>
+          Belum ada barang. Buka kamera atau cari barang di atas.
         </td>
       </tr>`;
     document.getElementById('txtTotalKeranjang').innerText = 'Rp0';
@@ -853,10 +1061,11 @@ function renderKeranjang() {
     tbody.innerHTML += `
       <tr>
         <td>
-          <div class="fw-semibold">${escHtml(item.nama)}</div>
-          <small class="text-muted"><code>${escHtml(item.barcode)}</code></small>
+          <div class="fw-semibold lh-sm">${escHtml(item.nama)}</div>
+          <small class="text-muted d-sm-none num">${formatRp(item.hargaJual)}</small>
+          <small class="text-muted d-none d-sm-inline"><code>${escHtml(item.barcode)}</code></small>
         </td>
-        <td class="text-end num">${formatRp(item.hargaJual)}</td>
+        <td class="text-end num d-none d-sm-table-cell">${formatRp(item.hargaJual)}</td>
         <td class="text-center">
           <div class="qty-stepper">
             <button type="button" onclick="ubahQtyKeranjang(${idx}, -1)" aria-label="Kurangi">−</button>
@@ -866,7 +1075,7 @@ function renderKeranjang() {
         </td>
         <td class="text-end fw-bold num">${formatRp(sub)}</td>
         <td class="text-end">
-          <button type="button" class="btn btn-sm text-danger p-1" onclick="ubahQtyKeranjang(${idx}, -9999)" title="Hapus">
+          <button type="button" class="btn btn-sm text-danger p-0" onclick="ubahQtyKeranjang(${idx}, -9999)" title="Hapus">
             <i class="bi bi-trash3"></i>
           </button>
         </td>
@@ -892,16 +1101,26 @@ async function prosesCheckout() {
   }
 
   const ang = (STATE.anggotaList || []).find(a => a.id === idAnggota);
+  const chkManual = document.getElementById('chkPosTanggalManual');
+  const inpManual = document.getElementById('posTanggalManual');
+  const chkPotong = document.getElementById('chkPosPotongStok');
+  const pakaiTanggalManual = Boolean(STATE.isAdmin && chkManual && chkManual.checked && inpManual && inpManual.value);
+
   const payload = {
     idAnggota: idAnggota,
     namaAnggota: ang ? ang.nama : idAnggota,
-    metodeBayar: document.getElementById('posMetode').value,
+    metodeBayar: document.getElementById('posMetode').value || 'Tunai',
+    tanggalManual: pakaiTanggalManual ? inpManual.value : '',
+    potongStok: pakaiTanggalManual ? Boolean(chkPotong && chkPotong.checked) : true,
     items: KERANJANG.map(k => ({ barcode: k.barcode, qty: k.qty }))
   };
 
-  setBusy(true, 'Menyimpan transaksi & memotong stok...');
+  setBusy(true, 'Menyimpan transaksi...');
   try {
-    const res = await callServer('simpanTransaksiBelanja', payload);
+    const res = await callServer('simpanTransaksiBelanja', payload, PIN_PENGELOLA_AKTIF);
+    if (pakaiTanggalManual && inpManual.value) {
+      localStorage.setItem(LAST_MANUAL_DATE_KEY, inpManual.value);
+    }
     playBeep(1400, 140);
     kosongkanKeranjang();
     showToast(res.pesan, 'success', 'Transaksi Berhasil');
@@ -954,9 +1173,7 @@ function renderTabelWajibBelanja() {
 
 /**
  * ============================================================================
- * MODUL 2: LIVE BARCODE SCANNER + AUTO-ENHANCE & DIGITAL ZOOM (V5.1)
- * Pipeline: HD Stream -> Crop ROI + Zoom -> Auto-Contrast Stretch + 3x3
- *           Sharpen -> Dual-Pass (Grayscale / Binarized) -> Native / ZXing
+ * MODUL 2: LIVE BARCODE SCANNER (ENHANCE DEFAULT MATI — MENDUKUNG POS/KULAK/NOTA)
  * ============================================================================
  */
 function getFormatBarcodeDidukung_() {
@@ -1004,24 +1221,24 @@ async function initDecoders_() {
 }
 
 function setStatusLiveScan(mode, teks, isError = false) {
-  const el = document.getElementById(mode === 'POS' ? 'statusScanPOS' : 'statusScanKULAK');
+  const el = document.getElementById(`statusScan${mode}`);
   if (!el) return;
   el.className = isError ? 'text-warning fw-semibold' : 'text-white';
   el.innerText = teks;
 }
 
 function perbaruiTampilanVideo_(mode) {
-  if (!liveVideoEl) return;
-  liveVideoEl.style.transform = `scale(${digitalZoomLevel})`;
-  liveVideoEl.classList.toggle('enhanced-preview', autoEnhanceAktif);
-
-  const btnEnh = document.getElementById(mode === 'POS' ? 'btnEnhancePOS' : 'btnEnhanceKULAK');
-  const badgeEnh = document.getElementById(mode === 'POS' ? 'badgeEnhancePOS' : 'badgeEnhanceKULAK');
+  if (liveVideoEl) {
+    liveVideoEl.style.transform = `scale(${digitalZoomLevel})`;
+    liveVideoEl.classList.toggle('enhanced-preview', autoEnhanceAktif);
+  }
+  const btnEnh = document.getElementById(`btnEnhance${mode}`);
+  const badgeEnh = document.getElementById(`badgeEnhance${mode}`);
   if (btnEnh) {
     btnEnh.className = autoEnhanceAktif ? 'btn btn-success btn-sm' : 'btn btn-outline-secondary btn-sm';
   }
   if (badgeEnh) {
-    badgeEnh.className = autoEnhanceAktif ? 'badge bg-success' : 'badge bg-secondary';
+    badgeEnh.className = autoEnhanceAktif ? 'badge bg-success flex-shrink-0' : 'badge bg-secondary flex-shrink-0';
     badgeEnh.innerText = autoEnhanceAktif ? `Enhance ON (${digitalZoomLevel}x)` : `Normal (${digitalZoomLevel}x)`;
   }
 }
@@ -1031,7 +1248,7 @@ function toggleAutoEnhance(mode) {
   perbaruiTampilanVideo_(mode);
   showToast(
     autoEnhanceAktif
-      ? 'Auto-Enhance aktif (Auto-Contrast + Sharpening + Dual-Pass).'
+      ? 'Auto-Enhance dinyalakan (Kontras & Ketajaman Tinggi).'
       : 'Auto-Enhance dimatikan (Mode kamera normal).',
     'info'
   );
@@ -1040,25 +1257,25 @@ function toggleAutoEnhance(mode) {
 function aturZoomScanner(mode, val) {
   const z = parseFloat(val) || 1;
   digitalZoomLevel = Math.min(2.5, Math.max(1, z));
-  const selPos = document.getElementById('zoomSelectPOS');
-  const selKul = document.getElementById('zoomSelectKULAK');
-  if (selPos) selPos.value = String(digitalZoomLevel);
-  if (selKul) selKul.value = String(digitalZoomLevel);
+  ['POS', 'KULAK', 'NOTA'].forEach(m => {
+    const sel = document.getElementById(`zoomSelect${m}`);
+    if (sel) sel.value = String(digitalZoomLevel);
+  });
   perbaruiTampilanVideo_(mode);
 }
 
 function resetUiKamera_(mode) {
-  const shell = document.getElementById(mode === 'POS' ? 'scannerShellPOS' : 'scannerShellKULAK');
-  const reader = document.getElementById(mode === 'POS' ? 'readerPOS' : 'readerKULAK');
-  const btn = document.getElementById(mode === 'POS' ? 'btnCamPOS' : 'btnCamKULAK');
-  const torchBtn = document.getElementById(mode === 'POS' ? 'btnTorchPOS' : 'btnTorchKULAK');
+  const shell = document.getElementById(`scannerShell${mode}`);
+  const reader = document.getElementById(`reader${mode}`);
+  const btn = document.getElementById(`btnCam${mode}`);
+  const torchBtn = document.getElementById(`btnTorch${mode}`);
 
-  if (shell) shell.classList.remove('active');
+  if (shell && mode !== 'NOTA') shell.classList.remove('active');
   if (reader) reader.innerHTML = '';
   if (btn) {
-    btn.className = 'btn btn-emerald btn-sm';
+    btn.className = mode === 'POS' ? 'btn btn-emerald btn-sm py-1 px-2' : 'btn btn-emerald btn-sm';
     btn.innerHTML = mode === 'POS'
-      ? '<i class="bi bi-camera-video-fill me-1"></i> Mulai Live Scan'
+      ? '<i class="bi bi-camera-video-fill me-1"></i> Buka Kamera'
       : '<i class="bi bi-camera-video-fill me-1"></i> Live Scan Barcode';
   }
   if (torchBtn) {
@@ -1079,9 +1296,7 @@ function hentikanScannerKamera() {
 
   const prevMode = activeScannerMode;
   if (liveStream) {
-    try {
-      liveStream.getTracks().forEach(t => t.stop());
-    } catch (e) {}
+    try { liveStream.getTracks().forEach(t => t.stop()); } catch (e) {}
     liveStream = null;
   }
   if (liveVideoEl) {
@@ -1104,10 +1319,7 @@ function toggleCameraScanner(mode) {
     return;
   }
 
-  if (liveStream) {
-    hentikanScannerKamera();
-  }
-
+  if (liveStream) hentikanScannerKamera();
   mulaiKameraLive_(mode, null);
 }
 
@@ -1123,42 +1335,39 @@ async function mulaiKameraLive_(mode, preferredDeviceId) {
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showToast('Browser tidak mendukung akses kamera live. Gunakan Chrome atau Edge terbaru.', 'danger');
+    showToast('Browser tidak mendukung akses kamera live. Gunakan Chrome atau Safari terbaru.', 'danger');
     return;
   }
 
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-  const readerId = mode === 'POS' ? 'readerPOS' : 'readerKULAK';
-  const shell = document.getElementById(mode === 'POS' ? 'scannerShellPOS' : 'scannerShellKULAK');
-  const btn = document.getElementById(mode === 'POS' ? 'btnCamPOS' : 'btnCamKULAK');
+  const readerId = `reader${mode}`;
+  const shell = document.getElementById(`scannerShell${mode}`);
+  const btn = document.getElementById(`btnCam${mode}`);
   const mySession = ++scanSessionId;
 
   isCameraTransitioning = true;
   isTorchOn = false;
   activeScannerMode = mode;
 
-  // Pada laptop, otomatis aktifkan zoom 1.5x + Auto-Enhance agar jarak fokus 25-40 cm terbaca jelas
+  // ENHANCE DEFAULT MATI & ZOOM DEFAULT 1x setiap kali membuka kamera baru
   if (!preferredDeviceId) {
-    autoEnhanceAktif = true;
-    digitalZoomLevel = isMobile ? 1 : 1.5;
-    const zEl = document.getElementById(mode === 'POS' ? 'zoomSelectPOS' : 'zoomSelectKULAK');
-    if (zEl) zEl.value = String(digitalZoomLevel);
+    autoEnhanceAktif = false;
+    digitalZoomLevel = 1;
+    const zEl = document.getElementById(`zoomSelect${mode}`);
+    if (zEl) zEl.value = '1';
   }
 
   if (shell) shell.classList.add('active');
   if (btn) {
-    btn.className = 'btn btn-danger btn-sm';
-    btn.innerHTML = '<i class="bi bi-camera-video-off-fill me-1"></i> Matikan Kamera';
+    btn.className = mode === 'POS' ? 'btn btn-danger btn-sm py-1 px-2' : 'btn btn-danger btn-sm';
+    btn.innerHTML = '<i class="bi bi-camera-video-off-fill me-1"></i> Tutup';
   }
-  setStatusLiveScan(mode, 'Membuka kamera HD + Auto-Enhance...');
+  setStatusLiveScan(mode, 'Membuka kamera...');
 
   try {
     await initDecoders_();
 
-    const videoReq = {
-      width: { ideal: 1280 },
-      height: { ideal: 720 }
-    };
+    const videoReq = { width: { ideal: 1280 }, height: { ideal: 720 } };
     if (preferredDeviceId) {
       videoReq.deviceId = { exact: preferredDeviceId };
     } else if (isMobile) {
@@ -1179,7 +1388,6 @@ async function mulaiKameraLive_(mode, preferredDeviceId) {
     }
 
     liveStream = stream;
-
     const videoTrack = stream.getVideoTracks()[0];
     if (videoTrack) {
       const settings = videoTrack.getSettings ? videoTrack.getSettings() : {};
@@ -1205,12 +1413,7 @@ async function mulaiKameraLive_(mode, preferredDeviceId) {
     muatDaftarKameraDanSenter_(mode, videoTrack);
 
     isCameraTransitioning = false;
-    setStatusLiveScan(
-      mode,
-      isMobile
-        ? 'Live aktif — arahkan barcode ke kotak hijau...'
-        : 'Auto-Enhance aktif — pegang barcode 25–40 cm dari lensa...'
-    );
+    setStatusLiveScan(mode, 'Arahkan barcode ke kotak hijau...');
 
     decodePassCounter = 0;
     jadwalkanSiklusScan_(mode, mySession);
@@ -1226,18 +1429,10 @@ async function terapkanOptimasiTrack_(track) {
     const adv = {};
     if (caps.focusMode && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
     if (caps.exposureMode && caps.exposureMode.includes('continuous')) adv.exposureMode = 'continuous';
-    if (caps.sharpness && typeof caps.sharpness.max === 'number') {
-      adv.sharpness = Math.min(caps.sharpness.max, (caps.sharpness.min + caps.sharpness.max) * 0.78);
-    }
-    if (caps.contrast && typeof caps.contrast.max === 'number') {
-      adv.contrast = Math.min(caps.contrast.max, (caps.contrast.min + caps.contrast.max) * 0.68);
-    }
     if (Object.keys(adv).length > 0) {
       await track.applyConstraints({ advanced: [adv] });
     }
-  } catch (e) {
-    // Abaikan jika driver webcam tidak mengizinkan constraint lanjutan
-  }
+  } catch (e) {}
 }
 
 function jadwalkanSiklusScan_(mode, sessionId) {
@@ -1406,18 +1601,21 @@ function tanganiHasilScanSukses_(mode, decodedText) {
   if (mode === 'POS') {
     document.getElementById('posBarcodeInput').value = cleanCode;
     tambahKeKeranjangManual(true);
-  } else {
+  } else if (mode === 'KULAK') {
     playBeep(1150, 95);
     document.getElementById('kulakBarcode').value = cleanCode;
     cekBarangKulakan();
     setStatusLiveScan('KULAK', `Terpindai: ${cleanCode}`, false);
     showToast(`Barcode "${cleanCode}" berhasil dipindai.`, 'success');
+  } else if (mode === 'NOTA') {
+    playBeep(1200, 110);
+    terapkanBarcodeHasilScanNota_(cleanCode);
   }
 }
 
 function muatDaftarKameraDanSenter_(mode, videoTrack) {
-  const sel = document.getElementById(mode === 'POS' ? 'camSelectPOS' : 'camSelectKULAK');
-  const torchBtn = document.getElementById(mode === 'POS' ? 'btnTorchPOS' : 'btnTorchKULAK');
+  const sel = document.getElementById(`camSelect${mode}`);
+  const torchBtn = document.getElementById(`btnTorch${mode}`);
 
   if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
     navigator.mediaDevices.enumerateDevices().then(allDevices => {
@@ -1447,7 +1645,7 @@ function muatDaftarKameraDanSenter_(mode, videoTrack) {
 async function toggleSenterKamera(mode) {
   if (!liveStream) return;
   const track = liveStream.getVideoTracks()[0];
-  const torchBtn = document.getElementById(mode === 'POS' ? 'btnTorchPOS' : 'btnTorchKULAK');
+  const torchBtn = document.getElementById(`btnTorch${mode}`);
   try {
     const nextState = !isTorchOn;
     await track.applyConstraints({ advanced: [{ torch: nextState }] });
@@ -1474,9 +1672,9 @@ function tanganiGagalKameraLive_(mode, err) {
   if (isInApp) {
     showToast('Browser internal WhatsApp/Telegram memblokir kamera. Tekan titik tiga (⋮) lalu pilih "Buka di Chrome / Safari".', 'danger', 'Izin Kamera Diblokir');
   } else if (/NotAllowedError|Permission denied|PermissionDismissed/i.test(errStr)) {
-    showToast('Izin kamera ditolak. Klik ikon gembok di bilah alamat browser → Izinkan Kamera → muat ulang halaman.', 'danger', 'Izin Kamera Ditolak');
+    showToast('Izin kamera ditolak. Klik ikon gembok di bilah alamat → Izinkan Kamera → muat ulang halaman.', 'danger', 'Izin Kamera Ditolak');
   } else if (/NotFoundError|Requested device not found/i.test(errStr)) {
-    showToast('Kamera tidak ditemukan pada perangkat ini. Gunakan scanner USB atau pencarian barang manual.', 'warning', 'Kamera Tidak Ditemukan');
+    showToast('Kamera tidak ditemukan pada perangkat ini.', 'warning', 'Kamera Tidak Ditemukan');
   } else {
     showToast('Gagal membuka kamera live: ' + errStr, 'danger');
   }
@@ -1484,7 +1682,375 @@ function tanganiGagalKameraLive_(mode, err) {
 
 /**
  * ============================================================================
- * MODUL 3: KULAKAN & GENERATOR CETAK STIKER BARCODE BARANG CURAH
+ * MODUL 3A: INPUT KULAKAN OTOMATIS DARI FOTO NOTA (AI GEMINI + SCAN BARCODE)
+ * Foto hanya dikompres di memori browser & dikirim ke AI (TIDAK disimpan server)
+ * ============================================================================
+ */
+function handlePilihFileNota(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      // Kompres gambar di sisi klien (max 1400px, JPEG 82%) agar pembacaan AI cepat & hemat kuota
+      const maxDim = 1400;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = c.toDataURL('image/jpeg', 0.82);
+
+      NOTA_IMAGE_BASE64 = dataUrl.split(',')[1] || '';
+      NOTA_IMAGE_MIME = 'image/jpeg';
+
+      const prevImg = document.getElementById('imgPreviewNota');
+      if (prevImg) prevImg.src = dataUrl;
+      document.getElementById('notaDropPlaceholder').classList.add('d-none');
+      document.getElementById('notaPreviewWrap').classList.remove('d-none');
+      document.getElementById('btnProsesNotaAI').disabled = false;
+      showToast('Foto nota siap dibaca. Klik "Baca Nota dengan AI".', 'info');
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function prosesBacaNotaAI() {
+  if (isBusy) return;
+  if (!NOTA_IMAGE_BASE64) {
+    showToast('Upload atau foto nota kulakan terlebih dahulu.', 'warning');
+    return;
+  }
+
+  setBusy(true, 'AI sedang membaca nota & mencocokkan database...');
+  try {
+    const res = await callServer('ekstrakNotaKulakanAI', NOTA_IMAGE_BASE64, NOTA_IMAGE_MIME, PIN_PENGELOLA_AKTIF);
+    // Hapus data gambar dari memori setelah selesai dibaca (tidak perlu disimpan)
+    NOTA_ITEMS = (res.items || []).map(it => ({
+      checked: true,
+      namaNota: it.namaNota || '',
+      barcode: it.barcode || '',
+      namaFinal: it.namaFinal || it.namaNota || '',
+      kategori: it.kategori || 'Umum',
+      qty: Number(it.qty) || 1,
+      hargaKulak: Number(it.hargaKulak) || 0,
+      hargaJual: Number(it.hargaJual) || 0,
+      minStok: Number(it.minStok) || 5,
+      cocok: Boolean(it.cocok),
+      skorCocok: Number(it.skorCocok) || 0,
+      kandidat: Array.isArray(it.kandidat) ? it.kandidat : []
+    }));
+
+    setBusy(false);
+    document.getElementById('wrapReviewNota').classList.remove('d-none');
+    renderTabelReviewNota();
+    showToast(res.pesan || 'Nota berhasil diekstrak.', 'success', 'Scan Nota AI');
+  } catch (err) {
+    setBusy(false);
+    showToast(err.message || 'Gagal membaca nota.', 'danger');
+  }
+}
+
+function renderTabelReviewNota() {
+  const tbody = document.getElementById('bodyReviewNota');
+  const txtInfo = document.getElementById('txtRingkasanNota');
+  if (!tbody) return;
+
+  if (NOTA_ITEMS.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">Belum ada item nota.</td></tr>';
+    if (txtInfo) txtInfo.innerText = '';
+    return;
+  }
+
+  let totalCocok = 0;
+  let totalBaru = 0;
+  let totalModal = 0;
+
+  const opsiMasterHtml = (selectedBarcode) => {
+    let html = '<option value="">— Barang Baru (Scan Barcode) —</option>';
+    (STATE.barangList || []).forEach(b => {
+      const sel = b.barcode === selectedBarcode ? 'selected' : '';
+      html += `<option value="${escHtml(b.barcode)}" ${sel}>${escHtml(b.nama)} [${escHtml(b.barcode)}]</option>`;
+    });
+    return html;
+  };
+
+  tbody.innerHTML = '';
+  NOTA_ITEMS.forEach((it, idx) => {
+    const isMatched = Boolean(it.barcode && (STATE.barangList || []).some(b => b.barcode === it.barcode));
+    if (isMatched) totalCocok++; else totalBaru++;
+    if (it.checked) totalModal += (Number(it.hargaKulak) || 0) * (Number(it.qty) || 0);
+
+    const statusBadge = isMatched
+      ? `<span class="badge badge-soft-success">Cocok DB${it.skorCocok ? ' ' + it.skorCocok + '%' : ''}</span>`
+      : (it.barcode
+          ? '<span class="badge badge-soft-primary">Barang Baru (Siap)</span>'
+          : '<span class="badge badge-soft-warning">Belum Ada Barcode!</span>');
+
+    tbody.innerHTML += `
+      <tr class="${isMatched ? 'nota-row-matched' : 'nota-row-missing'}">
+        <td>
+          <input type="checkbox" class="form-check-input" ${it.checked ? 'checked' : ''} onchange="updateFieldNota(${idx}, 'checked', this.checked)">
+        </td>
+        <td>
+          <div class="fw-semibold small">${escHtml(it.namaNota)} ${statusBadge}</div>
+          <select class="form-select form-select-sm mt-1" style="font-size:0.75rem;" onchange="pilihMasterUntukBarisNota(${idx}, this.value)">
+            ${opsiMasterHtml(isMatched ? it.barcode : '')}
+          </select>
+        </td>
+        <td>
+          <div class="input-group input-group-sm">
+            <input type="text" class="form-control fw-semibold ${!it.barcode ? 'border-warning' : ''}" value="${escHtml(it.barcode)}" placeholder="Scan / isi..." onchange="updateFieldNota(${idx}, 'barcode', this.value.trim())">
+            <button type="button" class="btn btn-outline-success" onclick="bukaScanBarcodeNota(${idx})" title="Scan barcode kemasan dengan kamera">
+              <i class="bi bi-upc-scan"></i>
+            </button>
+            <button type="button" class="btn btn-outline-primary" onclick="autoKodeBarisNota(${idx})" title="Buat kode barcode mandiri (barang curah)">
+              <i class="bi bi-magic"></i>
+            </button>
+          </div>
+        </td>
+        <td>
+          <input type="text" class="form-control form-control-sm" value="${escHtml(it.namaFinal)}" onchange="updateFieldNota(${idx}, 'namaFinal', this.value.trim())">
+        </td>
+        <td>
+          <input type="number" class="form-control form-control-sm text-center fw-bold num" min="1" value="${it.qty}" onchange="updateFieldNota(${idx}, 'qty', Number(this.value) || 1)">
+        </td>
+        <td>
+          <input type="number" class="form-control form-control-sm text-end num" min="0" value="${it.hargaKulak}" onchange="updateFieldNota(${idx}, 'hargaKulak', Number(this.value) || 0)">
+        </td>
+        <td>
+          <input type="number" class="form-control form-control-sm text-end fw-semibold text-success num" min="0" value="${it.hargaJual}" onchange="updateFieldNota(${idx}, 'hargaJual', Number(this.value) || 0)">
+        </td>
+        <td class="text-end">
+          <button type="button" class="btn btn-sm text-danger p-0" onclick="hapusBarisNota(${idx})" title="Hapus baris">
+            <i class="bi bi-trash3"></i>
+          </button>
+        </td>
+      </tr>`;
+  });
+
+  if (txtInfo) {
+    txtInfo.innerText = `${NOTA_ITEMS.length} item (${totalCocok} cocok DB, ${totalBaru} barang baru) · Estimasi total modal tercentang: ${formatRp(totalModal)}`;
+  }
+}
+
+function pilihMasterUntukBarisNota(idx, barcode) {
+  const it = NOTA_ITEMS[idx];
+  if (!it) return;
+  if (!barcode) {
+    it.barcode = '';
+    it.cocok = false;
+    it.skorCocok = 0;
+  } else {
+    const brg = (STATE.barangList || []).find(b => b.barcode === barcode);
+    if (brg) {
+      it.barcode = brg.barcode;
+      it.namaFinal = brg.nama;
+      it.kategori = brg.kategori;
+      it.hargaJual = Math.max(brg.hargaJual, it.hargaKulak);
+      it.minStok = brg.minStok;
+      it.cocok = true;
+      it.skorCocok = 100;
+    }
+  }
+  renderTabelReviewNota();
+}
+
+function bukaScanBarcodeNota(idx) {
+  const it = NOTA_ITEMS[idx];
+  if (!it) return;
+  NOTA_SCAN_TARGET_INDEX = idx;
+  document.getElementById('notaScanTargetLabel').innerText = `${it.namaNota} (${it.qty}x · ${formatRp(it.hargaKulak)})`;
+  const inpManual = document.getElementById('notaScanManualInput');
+  if (inpManual) inpManual.value = it.barcode || '';
+
+  const modalEl = document.getElementById('modalScanNotaBarcode');
+  const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+  modal.show();
+  setTimeout(() => {
+    if (liveStream) hentikanScannerKamera();
+    mulaiKameraLive_('NOTA', null);
+  }, 260);
+}
+
+function terapkanBarcodeManualNota() {
+  const kode = (document.getElementById('notaScanManualInput')?.value || '').trim();
+  if (!kode) {
+    showToast('Masukkan atau pindai kode barcode terlebih dahulu.', 'warning');
+    return;
+  }
+  terapkanBarcodeHasilScanNota_(kode);
+}
+
+function terapkanBarcodeHasilScanNota_(kode) {
+  const idx = NOTA_SCAN_TARGET_INDEX;
+  if (idx < 0 || !NOTA_ITEMS[idx]) return;
+  const it = NOTA_ITEMS[idx];
+  it.barcode = kode;
+
+  // Cek apakah barcode hasil scan ternyata sudah terdaftar di Master Barang
+  const brg = (STATE.barangList || []).find(b => b.barcode === kode);
+  if (brg) {
+    it.namaFinal = brg.nama;
+    it.kategori = brg.kategori;
+    it.hargaJual = Math.max(brg.hargaJual, it.hargaKulak);
+    it.minStok = brg.minStok;
+    it.cocok = true;
+    it.skorCocok = 100;
+    showToast(`Barcode cocok dengan Master Barang: "${brg.nama}".`, 'success');
+  } else {
+    it.cocok = false;
+    showToast(`Barcode baru "${kode}" diterapkan untuk "${it.namaFinal}".`, 'info');
+  }
+
+  hentikanScannerKamera();
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalScanNotaBarcode')).hide();
+  renderTabelReviewNota();
+}
+
+function autoKodeBarisNota(idx) {
+  const it = NOTA_ITEMS[idx];
+  if (!it) return;
+  let kodeBaru = '';
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const kandidat = 'KOP' + String(Math.floor(100000 + Math.random() * 900000));
+    const adaDiMaster = (STATE.barangList || []).some(b => b.barcode === kandidat);
+    const adaDiNota = NOTA_ITEMS.some(n => n.barcode === kandidat);
+    if (!adaDiMaster && !adaDiNota) {
+      kodeBaru = kandidat;
+      break;
+    }
+  }
+  it.barcode = kodeBaru || ('KOP' + String(Date.now()).slice(-6));
+  renderTabelReviewNota();
+}
+
+function updateFieldNota(idx, field, val) {
+  if (!NOTA_ITEMS[idx]) return;
+  NOTA_ITEMS[idx][field] = val;
+  if (field === 'barcode') {
+    const brg = (STATE.barangList || []).find(b => b.barcode === val);
+    if (brg) {
+      NOTA_ITEMS[idx].namaFinal = brg.nama;
+      NOTA_ITEMS[idx].kategori = brg.kategori;
+      NOTA_ITEMS[idx].cocok = true;
+      NOTA_ITEMS[idx].skorCocok = 100;
+    }
+  }
+  renderTabelReviewNota();
+}
+
+function hapusBarisNota(idx) {
+  NOTA_ITEMS.splice(idx, 1);
+  renderTabelReviewNota();
+}
+
+function tambahBarisNotaManual() {
+  NOTA_ITEMS.push({
+    checked: true,
+    namaNota: 'Barang Baru',
+    barcode: '',
+    namaFinal: '',
+    kategori: 'Umum',
+    qty: 1,
+    hargaKulak: 0,
+    hargaJual: 0,
+    minStok: 5,
+    cocok: false,
+    skorCocok: 0,
+    kandidat: []
+  });
+  document.getElementById('wrapReviewNota').classList.remove('d-none');
+  renderTabelReviewNota();
+}
+
+function toggleSemuaCentangNota(checked) {
+  NOTA_ITEMS.forEach(it => { it.checked = Boolean(checked); });
+  renderTabelReviewNota();
+}
+
+function resetReviewNota() {
+  NOTA_IMAGE_BASE64 = '';
+  NOTA_ITEMS = [];
+  const inp = document.getElementById('inputFileNota');
+  if (inp) inp.value = '';
+  document.getElementById('notaDropPlaceholder').classList.remove('d-none');
+  document.getElementById('notaPreviewWrap').classList.add('d-none');
+  document.getElementById('btnProsesNotaAI').disabled = true;
+  document.getElementById('wrapReviewNota').classList.add('d-none');
+  document.getElementById('bodyReviewNota').innerHTML = '';
+}
+
+async function approveSimpanSemuaNota() {
+  if (isBusy) return;
+  const dipilih = NOTA_ITEMS.filter(it => it.checked);
+  if (dipilih.length === 0) {
+    showToast('Centang minimal 1 barang untuk di-approve ke database.', 'warning');
+    return;
+  }
+
+  for (let i = 0; i < dipilih.length; i++) {
+    const it = dipilih[i];
+    if (!it.barcode) {
+      showToast(`"${it.namaFinal || it.namaNota}" belum memiliki Barcode. Scan barcodenya dulu atau klik Auto Kode.`, 'warning');
+      return;
+    }
+    if (!it.namaFinal) {
+      showToast(`Barcode ${it.barcode} belum diisi Nama Barang Final.`, 'warning');
+      return;
+    }
+    if ((Number(it.qty) || 0) <= 0) {
+      showToast(`Qty untuk "${it.namaFinal}" harus minimal 1.`, 'warning');
+      return;
+    }
+  }
+
+  const totalModal = dipilih.reduce((acc, x) => acc + ((Number(x.hargaKulak) || 0) * (Number(x.qty) || 0)), 0);
+  const setuju = await tanyaKonfirmasi(
+    `Approve & simpan ${dipilih.length} item kulakan dari nota ke database (Total modal: ${formatRp(totalModal)})?\n\nStok barang lama akan bertambah, barang baru otomatis ditambahkan ke Master Barang.`,
+    { judul: 'Approve Kulakan Nota', teksYa: 'Ya, Approve & Simpan' }
+  );
+  if (!setuju) return;
+
+  const payloadItems = dipilih.map(it => ({
+    barcode: it.barcode,
+    nama: it.namaFinal,
+    kategori: it.kategori || 'Umum',
+    hargaKulak: Number(it.hargaKulak) || 0,
+    hargaJual: Number(it.hargaJual) || 0,
+    volume: Number(it.qty) || 1,
+    minStok: Number(it.minStok) || 5
+  }));
+
+  setBusy(true, `Menyimpan ${payloadItems.length} item kulakan ke database...`);
+  try {
+    const res = await callServer('simpanKulakanBatch', payloadItems, PIN_PENGELOLA_AKTIF);
+    resetReviewNota();
+    showToast(res.pesan, 'success', 'Kulakan Nota Tersimpan');
+    await muatData('Memperbarui stok & master barang...');
+  } catch (err) {
+    setBusy(false);
+    showToast('Gagal menyimpan kulakan nota: ' + (err.message || err), 'danger');
+  }
+}
+
+/**
+ * ============================================================================
+ * MODUL 3B: KULAKAN SATUAN & GENERATOR CETAK STIKER BARCODE
  * ============================================================================
  */
 function buatKodeBarcodeMandiri() {
@@ -1649,9 +2215,282 @@ function cetakStikerBarcode() {
   setTimeout(() => window.print(), 250);
 }
 
+// [BATAS PART 7/8 - tempel Part 8/8 tepat di bawah baris ini]
+
 /**
  * ============================================================================
- * MODUL 4: RIWAYAT TRANSAKSI & PEMBATALAN (RETUR STOK OTOMATIS)
+ * MODUL 4: VERIFIKASI PEMBAYARAN TUNAI & BON (KHUSUS PENGELOLA)
+ * ============================================================================
+ */
+function renderTabVerifikasi() {
+  const tbodyTrx = document.getElementById('bodyVerifikasiTrx');
+  const tbodyBon = document.getElementById('bodyRekapBon');
+  const badgePending = document.getElementById('badgeVerifPending');
+  if (!tbodyTrx || !tbodyBon) return;
+
+  const semuaVerif = STATE.daftarVerifikasi || [];
+
+  // Hitung KPI Verifikasi
+  let cntTunaiPending = 0;
+  let rpTunaiPending = 0;
+  let cntBonBelum = 0;
+  let rpBonBelum = 0;
+  let rpBonLunasBulan = 0;
+
+  semuaVerif.forEach(t => {
+    const isTunai = t.metodeBayar === 'Tunai';
+    const isTunaiPending = isTunai && String(t.statusVerifikasi || '').indexOf('Terverifikasi') === -1;
+    const isBonBelum = !isTunai && t.statusBayar !== 'Lunas';
+
+    if (isTunaiPending) {
+      cntTunaiPending++;
+      rpTunaiPending += t.totalBelanja;
+    }
+    if (isBonBelum) {
+      cntBonBelum++;
+      rpBonBelum += t.totalBelanja;
+    }
+    if (!isTunai && t.statusBayar === 'Lunas' && t.pBulan === STATE.periodeBulan) {
+      rpBonLunasBulan += t.totalBelanja;
+    }
+  });
+
+  const totalPerluAksi = cntTunaiPending + cntBonBelum;
+  if (badgePending) {
+    badgePending.innerText = String(totalPerluAksi);
+    badgePending.classList.toggle('d-none', totalPerluAksi === 0);
+  }
+
+  document.getElementById('verifTunaiPending').innerText = `${cntTunaiPending} trx`;
+  document.getElementById('verifTunaiPendingRp').innerText = formatRp(rpTunaiPending);
+  document.getElementById('verifBonBelum').innerText = formatRp(rpBonBelum);
+  document.getElementById('verifBonBelumCount').innerText = `${cntBonBelum} trx`;
+  document.getElementById('verifBonLunas').innerText = formatRp(rpBonLunasBulan);
+
+  // Filter Tabel Per Transaksi
+  const jenis = document.getElementById('filterJenisVerif')?.value || 'PERLU_AKSI';
+  const kw = (document.getElementById('cariVerif')?.value || '').toLowerCase().trim();
+
+  const filtered = semuaVerif.filter(t => {
+    const isTunai = t.metodeBayar === 'Tunai';
+    const isTunaiValid = isTunai && String(t.statusVerifikasi || '').indexOf('Terverifikasi') > -1;
+    const isTunaiPending = isTunai && !isTunaiValid;
+    const isBonLunas = !isTunai && t.statusBayar === 'Lunas';
+    const isBonBelum = !isTunai && !isBonLunas;
+
+    if (jenis === 'PERLU_AKSI' && !(isTunaiPending || isBonBelum)) return false;
+    if (jenis === 'TUNAI_PENDING' && !isTunaiPending) return false;
+    if (jenis === 'BON_BELUM' && !isBonBelum) return false;
+    if (jenis === 'TUNAI_VALID' && !isTunaiValid) return false;
+    if (jenis === 'BON_LUNAS' && !isBonLunas) return false;
+
+    if (kw) {
+      return (
+        t.namaAng.toLowerCase().includes(kw) ||
+        t.idTrx.toLowerCase().includes(kw) ||
+        t.rincian.toLowerCase().includes(kw)
+      );
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbodyTrx.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Tidak ada transaksi yang perlu diverifikasi pada filter ini</td></tr>';
+  } else {
+    tbodyTrx.innerHTML = '';
+    filtered.forEach(t => {
+      const isTunai = t.metodeBayar === 'Tunai';
+      const isTunaiValid = isTunai && String(t.statusVerifikasi || '').indexOf('Terverifikasi') > -1;
+      const isBonLunas = !isTunai && t.statusBayar === 'Lunas';
+
+      let badgeHtml = '';
+      let aksiHtml = '';
+
+      if (isTunai) {
+        if (isTunaiValid) {
+          badgeHtml = `
+            <span class="badge badge-soft-success">Tunai · Valid</span>
+            <div class="text-muted" style="font-size:0.7rem;">${escHtml(t.statusVerifikasi)}</div>`;
+          aksiHtml = `
+            <div class="btn-group btn-group-sm">
+              <button type="button" class="btn btn-outline-warning text-dark" onclick="verifikasiTrx('${escJsAttr(t.idTrx)}', 'ALIHKAN_KE_BON')" title="Ternyata belum bayar -> Alihkan ke Bon">
+                Ke Bon
+              </button>
+              <button type="button" class="btn btn-outline-secondary" onclick="verifikasiTrx('${escJsAttr(t.idTrx)}', 'KEMBALIKAN_MENUNGGU')" title="Kembalikan ke Menunggu Verifikasi">
+                <i class="bi bi-arrow-counterclockwise"></i>
+              </button>
+            </div>`;
+        } else {
+          badgeHtml = `
+            <span class="badge badge-soft-warning">Tunai · Belum Dicek</span>
+            <div class="text-muted" style="font-size:0.7rem;">Cek uang masuk kas</div>`;
+          aksiHtml = `
+            <div class="btn-group btn-group-sm">
+              <button type="button" class="btn btn-emerald" onclick="verifikasiTrx('${escJsAttr(t.idTrx)}', 'VALID_TUNAI')" title="Konfirmasi uang tunai benar diterima">
+                <i class="bi bi-check2"></i> Betul Tunai
+              </button>
+              <button type="button" class="btn btn-outline-danger" onclick="verifikasiTrx('${escJsAttr(t.idTrx)}', 'ALIHKAN_KE_BON')" title="Belum bayar tunai -> Pindahkan jadi Bon">
+                Jadi Bon
+              </button>
+            </div>`;
+        }
+      } else {
+        if (isBonLunas) {
+          badgeHtml = `
+            <span class="badge badge-soft-success">Bon · Sudah Dibayar</span>
+            <div class="text-muted" style="font-size:0.7rem;">${escHtml(t.statusVerifikasi)}</div>`;
+          aksiHtml = `
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="verifikasiTrx('${escJsAttr(t.idTrx)}', 'BATAL_LUNAS_BON')" title="Kembalikan ke Belum Dibayar">
+              <i class="bi bi-arrow-counterclockwise me-1"></i>Batal Lunas
+            </button>`;
+        } else {
+          badgeHtml = `
+            <span class="badge badge-soft-danger">Bon · Belum Dibayar</span>
+            <div class="text-muted" style="font-size:0.7rem;">${escHtml(t.statusVerifikasi)}</div>`;
+          aksiHtml = `
+            <button type="button" class="btn btn-emerald btn-sm" onclick="verifikasiTrx('${escJsAttr(t.idTrx)}', 'LUNASI_BON')" title="Tandai Bon ini sudah dibayar">
+              <i class="bi bi-check2-circle me-1"></i> Sudah Bayar
+            </button>`;
+        }
+      }
+
+      tbodyTrx.innerHTML += `
+        <tr>
+          <td>
+            <div class="small fw-semibold">${escHtml(t.waktu)}</div>
+            <code style="font-size:0.72rem;">${escHtml(t.idTrx)}</code>
+          </td>
+          <td class="fw-semibold">${escHtml(t.namaAng)}</td>
+          <td class="small">${escHtml(t.rincian)}</td>
+          <td class="text-end fw-bold num">${formatRp(t.totalBelanja)}</td>
+          <td class="text-center">${badgeHtml}</td>
+          <td class="text-center no-print">${aksiHtml}</td>
+        </tr>`;
+    });
+  }
+
+  // Tabel 2: Rekap Bon Per Pegawai
+  const modeBon = document.getElementById('modeRekapBon')?.value || 'BULAN';
+  const listBon = modeBon === 'SEMUA' ? (STATE.rekapBonSemua || []) : (STATE.rekapBonBulanan || []);
+
+  if (listBon.length === 0) {
+    tbodyBon.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-4">Tidak ada catatan Bon pada periode ini</td></tr>';
+    return;
+  }
+
+  tbodyBon.innerHTML = '';
+  listBon.forEach(b => {
+    const sudahLunasSemua = b.belumLunas <= 0;
+    const badge = sudahLunasSemua
+      ? '<span class="badge badge-soft-success">Lunas</span>'
+      : '<span class="badge badge-soft-danger">Belum Bayar</span>';
+
+    const aksiHtml = sudahLunasSemua
+      ? '<span class="small text-success fw-semibold"><i class="bi bi-check-all"></i> Lunas</span>'
+      : `<div class="btn-group btn-group-sm">
+           <button type="button" class="btn btn-emerald" onclick="prosesLunasiBonAnggota('${escJsAttr(b.idAnggota)}')" title="Lunasi semua bon pegawai ini">
+             <i class="bi bi-check2"></i> Lunas
+           </button>
+           <button type="button" class="btn btn-outline-success" onclick="kirimWaBon('${escJsAttr(b.idAnggota)}')" title="Kirim info tagihan Bon via WA">
+             <i class="bi bi-whatsapp"></i>
+           </button>
+         </div>`;
+
+    tbodyBon.innerHTML += `
+      <tr>
+        <td><code>${escHtml(b.idAnggota)}</code></td>
+        <td class="fw-semibold">${escHtml(b.nama)}</td>
+        <td class="text-muted">${escHtml(b.jabatan)}</td>
+        <td class="text-center num">${b.jumlahTrx}x</td>
+        <td class="text-end fw-semibold num">${formatRp(b.totalTagihan)}</td>
+        <td class="text-end text-success num">${formatRp(b.sudahLunas)}</td>
+        <td class="text-end fw-bold text-danger num">${formatRp(b.belumLunas)}</td>
+        <td class="text-center">${badge}</td>
+        <td class="text-center no-print">${aksiHtml}</td>
+      </tr>`;
+  });
+}
+
+async function verifikasiTrx(idTrx, aksi) {
+  if (isBusy) return;
+  if (aksi === 'ALIHKAN_KE_BON') {
+    const ok = await tanyaKonfirmasi(
+      `Alihkan transaksi ${idTrx} menjadi BON (Belum Dibayar) karena uang tunai belum diterima?`,
+      { judul: 'Alihkan ke Bon', teksYa: 'Ya, Alihkan ke Bon', bahaya: true }
+    );
+    if (!ok) return;
+  }
+
+  setBusy(true, 'Memperbarui status verifikasi pembayaran...');
+  try {
+    const res = await callServer('verifikasiPembayaranTrx', { idTrx, aksi }, PIN_PENGELOLA_AKTIF);
+    showToast(res.pesan, 'success', 'Verifikasi Diperbarui');
+    await muatData('Menyinkronkan status pembayaran...');
+  } catch (err) {
+    setBusy(false);
+    showToast('Gagal verifikasi: ' + (err.message || err), 'danger');
+  }
+}
+
+async function prosesLunasiBonAnggota(idAnggota) {
+  if (isBusy) return;
+  const modeBon = document.getElementById('modeRekapBon')?.value || 'BULAN';
+  const listBon = modeBon === 'SEMUA' ? (STATE.rekapBonSemua || []) : (STATE.rekapBonBulanan || []);
+  const b = listBon.find(x => x.idAnggota === idAnggota);
+  const nama = b ? b.nama : idAnggota;
+  const periodeTarget = modeBon === 'SEMUA' ? 'SEMUA' : (document.getElementById('filterBulanVerif')?.value || STATE.periodeBulan);
+  const ketPeriode = modeBon === 'SEMUA' ? 'SEMUA PERIODE' : `bulan ${periodeTarget}`;
+
+  const setuju = await tanyaKonfirmasi(
+    `Tandai seluruh tagihan Bon atas nama "${nama}" (${ketPeriode}) sebesar ${formatRp(b ? b.belumLunas : 0)} sebagai SUDAH DIBAYAR / LUNAS?`,
+    { judul: 'Pelunasan Bon Belanja', teksYa: 'Ya, Tandai Lunas' }
+  );
+  if (!setuju) return;
+
+  setBusy(true, 'Memperbarui status pelunasan Bon...');
+  try {
+    const res = await callServer('lunasiBonAnggota', idAnggota, periodeTarget, PIN_PENGELOLA_AKTIF);
+    showToast(res.pesan, 'success', 'Bon Lunas');
+    await muatData('Menyinkronkan data Bon...');
+  } catch (err) {
+    setBusy(false);
+    showToast('Gagal melunasi Bon: ' + (err.message || err), 'danger');
+  }
+}
+
+async function prosesLunasiBonMassal() {
+  if (isBusy) return;
+  const modeBon = document.getElementById('modeRekapBon')?.value || 'BULAN';
+  const listBon = modeBon === 'SEMUA' ? (STATE.rekapBonSemua || []) : (STATE.rekapBonBulanan || []);
+  const belum = listBon.filter(b => b.belumLunas > 0);
+  const periodeTarget = modeBon === 'SEMUA' ? 'SEMUA' : (document.getElementById('filterBulanVerif')?.value || STATE.periodeBulan);
+
+  if (belum.length === 0) {
+    showToast('Seluruh tagihan Bon pada tampilan ini sudah lunas atau tidak ada tagihan.', 'info');
+    return;
+  }
+
+  const ketPeriode = modeBon === 'SEMUA' ? 'seluruh periode' : `bulan ${periodeTarget}`;
+  const setuju = await tanyaKonfirmasi(
+    `Tandai LUNAS SERENTAK untuk ${belum.length} pegawai pada ${ketPeriode}?`,
+    { judul: 'Pelunasan Bon Massal', teksYa: 'Ya, Lunasi Semua' }
+  );
+  if (!setuju) return;
+
+  setBusy(true, 'Melunasi seluruh tagihan Bon...');
+  try {
+    const res = await callServer('lunasiBonMassal', periodeTarget, PIN_PENGELOLA_AKTIF);
+    showToast(res.pesan, 'success', 'Pelunasan Serentak Selesai');
+    await muatData('Menyinkronkan data Bon...');
+  } catch (err) {
+    setBusy(false);
+    showToast('Gagal melunasi massal: ' + (err.message || err), 'danger');
+  }
+}
+
+/**
+ * ============================================================================
+ * MODUL 5: RIWAYAT TRANSAKSI & PEMBATALAN (RETUR STOK OTOMATIS)
  * ============================================================================
  */
 function renderTabelRiwayat() {
@@ -1682,9 +2521,13 @@ function renderTabelRiwayat() {
       ? '<span class="badge badge-soft-danger">Dibatalkan</span>'
       : '<span class="badge badge-soft-success">Aktif</span>';
 
+    const tagTanpaHpp = t.flagHpp === 'Tanpa HPP'
+      ? '<div class="text-muted" style="font-size:0.68rem;">Tanpa HPP</div>'
+      : '';
+
     const badgeMetode = `
-      <div class="small fw-semibold">${escHtml(t.metodeBayar)}</div>
-      <span class="badge ${lunas ? 'badge-soft-success' : 'badge-soft-warning'}">${escHtml(t.statusBayar)}</span>`;
+      <div class="small fw-semibold">${escHtml(t.metodeBayar)} · <span class="${lunas ? 'text-success' : 'text-danger'}">${escHtml(t.statusBayar)}</span></div>
+      <div class="text-muted" style="font-size:0.7rem;">${escHtml(t.statusVerifikasi)}</div>`;
 
     const tombolAksi = batal
       ? '<span class="small text-muted">—</span>'
@@ -1701,7 +2544,7 @@ function renderTabelRiwayat() {
         <td class="fw-semibold">${escHtml(t.namaAng)}</td>
         <td class="small">${escHtml(t.rincian)}</td>
         <td class="text-end fw-bold num">${formatRp(t.totalBelanja)}</td>
-        <td class="text-end text-success num">${formatRp(t.labaKotor)}</td>
+        <td class="text-end text-success num">${formatRp(t.labaKotor)}${tagTanpaHpp}</td>
         <td class="text-center">${badgeMetode}</td>
         <td class="text-center">${badgeStatus}</td>
         <td class="text-center no-print">${tombolAksi}</td>
@@ -1712,12 +2555,12 @@ function renderTabelRiwayat() {
 async function konfirmasiBatalTransaksi(idTrx) {
   if (isBusy) return;
   const setuju = await tanyaKonfirmasi(
-    `Batalkan transaksi ${idTrx}?\n\nNominal belanja & laba akan dikeluarkan dari seluruh rekap, dan stok barang akan dikembalikan otomatis ke Master Barang.`,
-    { judul: 'Batalkan Transaksi', teksYa: 'Ya, Batalkan & Retur Stok', bahaya: true }
+    `Batalkan transaksi ${idTrx}?\n\nNominal belanja & laba akan dikeluarkan dari seluruh rekap, dan stok barang dikembalikan otomatis (jika transaksi memotong stok).`,
+    { judul: 'Batalkan Transaksi', teksYa: 'Ya, Batalkan', bahaya: true }
   );
   if (!setuju) return;
 
-  setBusy(true, 'Membatalkan transaksi & mengembalikan stok...');
+  setBusy(true, 'Membatalkan transaksi & menyesuaikan stok...');
   try {
     const res = await callServer('batalkanTransaksi', idTrx, PIN_PENGELOLA_AKTIF);
     showToast(res.pesan, 'success', 'Transaksi Dibatalkan');
@@ -1725,118 +2568,6 @@ async function konfirmasiBatalTransaksi(idTrx) {
   } catch (err) {
     setBusy(false);
     showToast('Gagal membatalkan transaksi: ' + (err.message || err), 'danger');
-  }
-}
-
-/**
- * ============================================================================
- * MODUL 5: REKAP TAGIHAN BON / POTONG GAJI BENDAHARA
- * ============================================================================
- */
-function renderTabBon() {
-  const tbody = document.getElementById('bodyRekapBon');
-  if (!tbody) return;
-  const list = STATE.rekapBonBulanan || [];
-
-  let sumTotal = 0;
-  let sumLunas = 0;
-  let sumBelum = 0;
-
-  list.forEach(b => {
-    sumTotal += b.totalTagihan;
-    sumLunas += b.sudahLunas;
-    sumBelum += b.belumLunas;
-  });
-
-  document.getElementById('bonTotalTagihan').innerText = formatRp(sumTotal);
-  document.getElementById('bonTotalLunas').innerText = formatRp(sumLunas);
-  document.getElementById('bonTotalBelum').innerText = formatRp(sumBelum);
-
-  if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted py-4">Tidak ada tagihan Potong Gaji pada bulan ini</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = '';
-  list.forEach(b => {
-    const sudahLunasSemua = b.belumLunas <= 0;
-    const badge = sudahLunasSemua
-      ? '<span class="badge badge-soft-success">Lunas</span>'
-      : '<span class="badge badge-soft-danger">Belum Lunas</span>';
-
-    const aksiHtml = sudahLunasSemua
-      ? '<span class="small text-success fw-semibold"><i class="bi bi-check-all"></i> Selesai</span>'
-      : `<div class="btn-group btn-group-sm">
-           <button type="button" class="btn btn-emerald" onclick="prosesLunasiBonAnggota('${escJsAttr(b.idAnggota)}')" title="Tandai Lunas">
-             <i class="bi bi-check2"></i> Lunas
-           </button>
-           <button type="button" class="btn btn-outline-success" onclick="kirimWaBon('${escJsAttr(b.idAnggota)}')" title="Kirim info tagihan via WA">
-             <i class="bi bi-whatsapp"></i>
-           </button>
-         </div>`;
-
-    tbody.innerHTML += `
-      <tr>
-        <td><code>${escHtml(b.idAnggota)}</code></td>
-        <td class="small text-muted">${escHtml(b.nip)}</td>
-        <td class="fw-semibold">${escHtml(b.nama)}</td>
-        <td class="text-muted">${escHtml(b.jabatan)}</td>
-        <td class="text-center num">${b.jumlahTrx}x</td>
-        <td class="text-end fw-semibold num">${formatRp(b.totalTagihan)}</td>
-        <td class="text-end text-success num">${formatRp(b.sudahLunas)}</td>
-        <td class="text-end fw-bold text-danger num">${formatRp(b.belumLunas)}</td>
-        <td class="text-center">${badge}</td>
-        <td class="text-center no-print">${aksiHtml}</td>
-      </tr>`;
-  });
-}
-
-async function prosesLunasiBonAnggota(idAnggota) {
-  if (isBusy) return;
-  const b = (STATE.rekapBonBulanan || []).find(x => x.idAnggota === idAnggota);
-  const nama = b ? b.nama : idAnggota;
-  const bln = document.getElementById('filterBulanBon').value;
-
-  const setuju = await tanyaKonfirmasi(
-    `Tandai seluruh tagihan Potong Gaji atas nama "${nama}" periode ${bln} sebesar ${formatRp(b ? b.belumLunas : 0)} sebagai LUNAS?`,
-    { judul: 'Pelunasan Potong Gaji', teksYa: 'Ya, Tandai Lunas' }
-  );
-  if (!setuju) return;
-
-  setBusy(true, 'Memperbarui status pelunasan...');
-  try {
-    const res = await callServer('lunasiBonAnggota', idAnggota, bln, PIN_PENGELOLA_AKTIF);
-    showToast(res.pesan, 'success', 'Tagihan Lunas');
-    await muatData('Menyinkronkan rekap potong gaji...');
-  } catch (err) {
-    setBusy(false);
-    showToast('Gagal melunasi tagihan: ' + (err.message || err), 'danger');
-  }
-}
-
-async function prosesLunasiBonMassal() {
-  if (isBusy) return;
-  const bln = document.getElementById('filterBulanBon').value;
-  const belum = (STATE.rekapBonBulanan || []).filter(b => b.belumLunas > 0);
-  if (belum.length === 0) {
-    showToast(`Seluruh tagihan Potong Gaji bulan ${bln} sudah lunas atau belum ada tagihan.`, 'info');
-    return;
-  }
-
-  const setuju = await tanyaKonfirmasi(
-    `Tandai LUNAS SERENTAK untuk ${belum.length} pegawai pada periode ${bln} setelah pemotongan dari Bendahara Gaji selesai?`,
-    { judul: 'Pelunasan Massal Potong Gaji', teksYa: 'Ya, Lunasi Semua' }
-  );
-  if (!setuju) return;
-
-  setBusy(true, 'Melunasi seluruh tagihan bulan ini...');
-  try {
-    const res = await callServer('lunasiBonMassal', bln, PIN_PENGELOLA_AKTIF);
-    showToast(res.pesan, 'success', 'Pelunasan Serentak Selesai');
-    await muatData('Menyinkronkan rekap potong gaji...');
-  } catch (err) {
-    setBusy(false);
-    showToast('Gagal melunasi massal: ' + (err.message || err), 'danger');
   }
 }
 
@@ -1854,7 +2585,6 @@ function toggleModeSimpanan(mode) {
 }
 
 function renderTabKeuangan() {
-  // 1. Log Biaya Operasional
   const bOps = document.getElementById('bodyLogOperasional');
   const listOps = STATE.logOperasional || [];
   let totalOps = 0;
@@ -1883,7 +2613,6 @@ function renderTabKeuangan() {
   }
   document.getElementById('txtTotalOpsTahun').innerText = 'Total: ' + formatRp(totalOps);
 
-  // 2. Log Simpanan Anggota
   const bSimp = document.getElementById('bodyLogSimpanan');
   const listSimp = STATE.logSimpanan || [];
   let totalSimp = 0;
@@ -2021,7 +2750,7 @@ async function prosesSimpananMassal() {
 
   const jmlAktif = (STATE.anggotaList || []).filter(a => a.status === 'Aktif').length;
   const setuju = await tanyaKonfirmasi(
-    `Catat ${jenis} sebesar ${formatRp(nom)} untuk SELURUH pegawai aktif (${jmlAktif} orang) pada periode ${bln}?`,
+    `Catat ${jenis} sebesar ${formatRp(nom)} untuk seluruh pegawai aktif (${jmlAktif} orang) pada periode ${bln}?`,
     { judul: 'Catat Simpanan Serentak', teksYa: 'Ya, Catat Serentak' }
   );
   if (!setuju) return;
@@ -2065,6 +2794,16 @@ function renderTabSHU() {
   const alertKosong = document.getElementById('alertSimpananKosong');
   if (alertKosong) {
     alertKosong.classList.toggle('d-none', !(STATE.isAdmin && r.peringatanSimpananKosong));
+  }
+
+  const alertTanpaHpp = document.getElementById('alertTrxTanpaHpp');
+  const txtTanpaHpp = document.getElementById('txtInfoTanpaHpp');
+  if (alertTanpaHpp && txtTanpaHpp) {
+    const jml = Number(r.jumlahTrxTanpaHPP) || 0;
+    alertTanpaHpp.classList.toggle('d-none', !(STATE.isAdmin && jml > 0));
+    if (jml > 0) {
+      txtTanpaHpp.innerText = `Terdapat ${jml} transaksi lama tanpa harga kulak/HPP (Total Omzet ${formatRp(r.omzetTanpaHPP)}). Transaksi ini tetap dihitung dalam porsi Wajib Belanja & Rasio Jasa Belanja, sedangkan laba kotornya dihitung Rp0 agar angka SHU tidak menggelembung palsu.`;
+    }
   }
 
   const tbody = document.getElementById('bodyRekapSHU');
@@ -2187,7 +2926,7 @@ function cetakSlipSHUSatu(idAnggota) {
 
 /**
  * ============================================================================
- * MODUL 8: STOK MENIPIS, EDIT BARANG, STOK OPNAME & MASTER ANGGOTA
+ * MODUL 8: STOK MENIPIS, EDIT BARANG, RIWAYAT HARGA, OPNAME & MASTER ANGGOTA
  * ============================================================================
  */
 function renderStokMenipis() {
@@ -2254,6 +2993,28 @@ function renderMasterBarang() {
             </button>
           </div>
         </td>
+      </tr>`;
+  });
+}
+
+function renderRiwayatHarga() {
+  const tbody = document.getElementById('bodyRiwayatHarga');
+  if (!tbody) return;
+  const list = STATE.riwayatHarga || [];
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">Belum ada catatan perubahan harga</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = '';
+  list.forEach(h => {
+    tbody.innerHTML += `
+      <tr class="small">
+        <td class="text-muted">${escHtml(h.waktu)}</td>
+        <td class="fw-semibold">${escHtml(h.nama)}</td>
+        <td class="text-end num">${formatRp(h.kulakLama)} → <strong>${formatRp(h.kulakBaru)}</strong></td>
+        <td class="text-end num">${formatRp(h.jualLama)} → <strong class="text-success">${formatRp(h.jualBaru)}</strong></td>
+        <td class="text-muted">${escHtml(h.keterangan)}</td>
       </tr>`;
   });
 }
@@ -2462,7 +3223,7 @@ async function simpanEditAnggota() {
 
 /**
  * ============================================================================
- * MODUL 9: PANEL PENGATURAN ADMIN, ARSIP TUTUP BUKU, WA 1-KLIK & EXCEL MURNI
+ * MODUL 9: PANEL PENGATURAN, MIGRASI V6, EXPORT/IMPORT EXCEL MULTI-SHEET, WA
  * ============================================================================
  */
 function sinkronPorsiSHU(sumber) {
@@ -2490,7 +3251,9 @@ async function simpanPengaturan() {
     PERSEN_JASA_SIMPANAN: document.getElementById('setPersenJasaSimpanan').value,
     PESAN_WA_WAJIB: document.getElementById('setPesanWaWajib').value.trim(),
     PESAN_WA_BON: document.getElementById('setPesanWaBon').value.trim(),
-    PIN_BARU: document.getElementById('setPinBaru').value.trim()
+    PIN_BARU: document.getElementById('setPinBaru').value.trim(),
+    GEMINI_API_KEY: (document.getElementById('setGeminiApiKey')?.value || '').trim(),
+    HAPUS_GEMINI_KEY: Boolean(document.getElementById('chkHapusGeminiKey')?.checked)
   };
 
   setBusy(true, 'Menyimpan pengaturan koperasi...');
@@ -2502,6 +3265,25 @@ async function simpanPengaturan() {
   } catch (err) {
     setBusy(false);
     showToast('Gagal menyimpan pengaturan: ' + (err.message || err), 'danger');
+  }
+}
+
+async function jalankanMigrasiV6() {
+  if (isBusy) return;
+  const ok = await tanyaKonfirmasi(
+    'Jalankan inisiasi & migrasi database V5 → V6 sekarang?\n\n• Menambahkan kolom Verifikasi Pembayaran, Sumber, Flag HPP, & sheet Riwayat_Harga.\n• Mengonversi label lama ("Potong Gaji" → "Bon", "Tunai / QRIS" → "Tunai").\n• Tidak ada data lama yang dihapus.',
+    { judul: 'Migrasi Database V5 → V6', teksYa: 'Ya, Jalankan Migrasi Aman' }
+  );
+  if (!ok) return;
+
+  setBusy(true, 'Mengonversi struktur & data lama ke format V6...');
+  try {
+    const res = await callServer('migrasiDatabaseV6', PIN_PENGELOLA_AKTIF);
+    showToast(res.pesan, 'success', 'Migrasi V6 Selesai');
+    await muatData('Memuat ulang database V6...');
+  } catch (err) {
+    setBusy(false);
+    showToast('Gagal migrasi V6: ' + (err.message || err), 'danger');
   }
 }
 
@@ -2557,7 +3339,9 @@ function kirimWaWajib(idAnggota) {
 }
 
 function kirimWaBon(idAnggota) {
-  const b = (STATE.rekapBonBulanan || []).find(x => x.idAnggota === idAnggota);
+  const modeBon = document.getElementById('modeRekapBon')?.value || 'BULAN';
+  const listBon = modeBon === 'SEMUA' ? (STATE.rekapBonSemua || []) : (STATE.rekapBonBulanan || []);
+  const b = listBon.find(x => x.idAnggota === idAnggota);
   if (!b) return;
   const noWa = formatNomorWa(b.hp);
   if (!noWa) {
@@ -2566,26 +3350,34 @@ function kirimWaBon(idAnggota) {
   }
 
   const template = STATE.config.PESAN_WA_BON ||
-    'Assalamualaikum Bapak/Ibu {NAMA}, informasi total tagihan Potong Gaji Koperasi bulan {BULAN} sebesar {TAGIHAN}. Terima kasih.';
+    'Assalamualaikum Bapak/Ibu {NAMA}, menginformasikan total tagihan Bon Belanja Koperasi bulan {BULAN} sebesar {TAGIHAN}. Terima kasih.';
+  const labelBln = modeBon === 'SEMUA' ? 'berjalan (akumulasi)' : STATE.periodeBulan;
   const pesan = template
     .replace(/\{NAMA\}/g, b.nama)
-    .replace(/\{BULAN\}/g, STATE.periodeBulan)
+    .replace(/\{BULAN\}/g, labelBln)
     .replace(/\{TAGIHAN\}/g, formatRp(b.belumLunas));
 
   window.open(`https://wa.me/${noWa}?text=${encodeURIComponent(pesan)}`, '_blank');
 }
 
-function getLocalDateStr() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+/**
+ * ============================================================================
+ * EXPORT EXCEL (.xlsx) LAPORAN & BACKUP MULTI-SHEET + IMPORT EXCEL LENGKAP
+ * ============================================================================
+ */
+function autoLebarKolomSheet_(ws, rows) {
+  if (!rows || rows.length === 0) return;
+  const headers = Object.keys(rows[0]);
+  ws['!cols'] = headers.map(h => {
+    let maxLen = h.length;
+    rows.forEach(r => {
+      const len = String(r[h] === null || r[h] === undefined ? '' : r[h]).length;
+      if (len > maxLen) maxLen = len;
+    });
+    return { wch: Math.min(44, maxLen + 3) };
+  });
 }
 
-/**
- * Export Excel (.xlsx) dengan ANGKA MURNI (langsung bisa di-SUM) & lebar kolom otomatis
- */
 function exportLaporanExcel(jenis) {
   if (typeof XLSX === 'undefined') {
     showToast('Pustaka Excel belum siap. Periksa koneksi internet lalu Refresh.', 'danger');
@@ -2618,24 +3410,29 @@ function exportLaporanExcel(jenis) {
       'Nama Pegawai': t.namaAng,
       'Rincian Barang': t.rincian,
       'Total Belanja (Rp)': Number(t.totalBelanja) || 0,
+      'Total HPP (Rp)': Number(t.totalHPP) || 0,
       'Laba Kotor (Rp)': Number(t.labaKotor) || 0,
       'Metode Bayar': t.metodeBayar,
       'Status Bayar': t.statusBayar,
-      'Status Transaksi': t.statusTransaksi
+      'Status Verifikasi': t.statusVerifikasi,
+      'Status Transaksi': t.statusTransaksi,
+      'Flag HPP': t.flagHpp
     }));
   } else if (jenis === 'bon') {
-    sheetTitle = 'Potong Gaji';
-    filePrefix = 'Tagihan_Potong_Gaji';
-    rows = (STATE.rekapBonBulanan || []).map(b => ({
+    const modeBon = document.getElementById('modeRekapBon')?.value || 'BULAN';
+    const listBon = modeBon === 'SEMUA' ? (STATE.rekapBonSemua || []) : (STATE.rekapBonBulanan || []);
+    sheetTitle = 'Tagihan Bon';
+    filePrefix = modeBon === 'SEMUA' ? 'Rekap_Bon_Semua_Periode' : 'Rekap_Bon_Bulanan';
+    rows = listBon.map(b => ({
       'ID Anggota': b.idAnggota,
       'NIP / NIY': b.nip,
       'Nama Pegawai': b.nama,
       'Jabatan': b.jabatan,
       'Jumlah Transaksi': Number(b.jumlahTrx) || 0,
       'Total Bon (Rp)': Number(b.totalTagihan) || 0,
-      'Sudah Lunas (Rp)': Number(b.sudahLunas) || 0,
-      'Belum Lunas (Rp)': Number(b.belumLunas) || 0,
-      'Status': b.belumLunas <= 0 ? 'Lunas' : 'Belum Lunas'
+      'Sudah Dibayar (Rp)': Number(b.sudahLunas) || 0,
+      'Belum Dibayar (Rp)': Number(b.belumLunas) || 0,
+      'Status': b.belumLunas <= 0 ? 'Lunas' : 'Belum Bayar'
     }));
   } else if (jenis === 'shu') {
     sheetTitle = 'Pembagian SHU';
@@ -2674,18 +3471,286 @@ function exportLaporanExcel(jenis) {
   }
 
   const ws = XLSX.utils.json_to_sheet(rows);
-  const headers = Object.keys(rows[0]);
-  ws['!cols'] = headers.map(h => {
-    let maxLen = h.length;
-    rows.forEach(r => {
-      const len = String(r[h] === null || r[h] === undefined ? '' : r[h]).length;
-      if (len > maxLen) maxLen = len;
-    });
-    return { wch: Math.min(42, maxLen + 3) };
-  });
-
+  autoLebarKolomSheet_(ws, rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
   XLSX.writeFile(wb, `${filePrefix}_${stempel}.xlsx`);
   showToast(`File ${filePrefix}_${stempel}.xlsx berhasil diunduh.`, 'success', 'Export Excel');
+}
+
+/**
+ * Export Backup Lengkap SELURUH Database ke 1 File Excel (.xlsx) Multi-Sheet
+ */
+async function exportBackupExcelLengkap() {
+  if (isBusy) return;
+  if (typeof XLSX === 'undefined') {
+    showToast('Pustaka Excel belum termuat.', 'danger');
+    return;
+  }
+
+  setBusy(true, 'Mengambil seluruh data database untuk Export Excel...');
+  try {
+    const res = await callServer('exportSemuaDataBackup', PIN_PENGELOLA_AKTIF);
+    const sheets = res.sheets || {};
+    const wb = XLSX.utils.book_new();
+
+    const urutan = [
+      'Master_Anggota', 'Master_Barang', 'Riwayat_Harga',
+      'Log_Kulakan', 'Log_Transaksi', 'Log_Operasional',
+      'Log_Simpanan', 'Log_Opname'
+    ];
+
+    urutan.forEach(name => {
+      const data = sheets[name] || [];
+      const ws = data.length > 0
+        ? XLSX.utils.json_to_sheet(data)
+        : XLSX.utils.aoa_to_sheet([['(Belum ada data)']]);
+      autoLebarKolomSheet_(ws, data);
+      XLSX.utils.book_append_sheet(wb, ws, name);
+    });
+
+    const tgl = getLocalDateStr();
+    const namaFile = `Backup_Lengkap_Koperasi_${tgl}.xlsx`;
+    XLSX.writeFile(wb, namaFile);
+    setBusy(false);
+    showToast(`Backup Excel multi-sheet "${namaFile}" berhasil diunduh.`, 'success', 'Export Backup Lengkap');
+  } catch (err) {
+    setBusy(false);
+    showToast('Gagal export backup lengkap: ' + (err.message || err), 'danger');
+  }
+}
+
+/**
+ * Mengunduh Template Excel (.xlsx) Multi-Sheet siap pakai untuk import data lama
+ */
+function downloadTemplateImportExcel() {
+  if (typeof XLSX === 'undefined') {
+    showToast('Pustaka Excel belum termuat.', 'danger');
+    return;
+  }
+
+  const wb = XLSX.utils.book_new();
+
+  const panduan = [
+    ['PANDUAN IMPORT EXCEL DATA LAMA / PERTENGAHAN PERIODE (KOPERASI V6)'],
+    ['1. Anda tidak wajib mengisi semua sheet. Isi saja sheet yang datanya Anda miliki.'],
+    ['2. Untuk data belanja lama yang TIDAK memiliki harga kulak/HPP atau laba, cukup kosongkan kolom Total HPP & Laba Kotor (cukup isi Tanggal, Nama Pegawai, Rincian, Total Belanja, Metode Bayar).'],
+    ['3. Jika terjadi perubahan harga kulak/jual di masa lalu, catat pada sheet Riwayat_Harga atau gunakan mode "Update Harga & Data" pada Master_Barang (otomatis tercatat di Riwayat_Harga).'],
+    ['4. Format tanggal fleksibel: YYYY-MM-DD (contoh: 2026-03-15) atau DD/MM/YYYY (contoh: 15/03/2026).'],
+    ['5. Metode Bayar hanya "Tunai" atau "Bon". Status Bayar "Lunas" atau "Belum Lunas".']
+  ];
+  const wsPanduan = XLSX.utils.aoa_to_sheet(panduan);
+  wsPanduan['!cols'] = [{ wch: 115 }];
+  XLSX.utils.book_append_sheet(wb, wsPanduan, 'Panduan');
+
+  const templates = {
+    Master_Anggota: [{
+      'ID Anggota': 'ANG-010', 'NIP / NIY': '198801012015011001',
+      'Nama Pegawai': 'Contoh Nama Pegawai', 'Jabatan / Unit': 'Guru',
+      'No HP': '081234567890', 'Status': 'Aktif'
+    }],
+    Master_Barang: [{
+      'Barcode': '8991002101128', 'Nama Barang': 'Minyak Goreng 1 Liter',
+      'Kategori': 'Sembako', 'Harga Kulak': 15500, 'Harga Jual': 17500,
+      'Stok': 20, 'Min Stok': 5
+    }],
+    Riwayat_Harga: [{
+      'Timestamp': '2026-02-01 08:00:00', 'Barcode': '8991002101128',
+      'Nama Barang': 'Minyak Goreng 1 Liter', 'Harga Kulak Lama': 15000,
+      'Harga Kulak Baru': 15500, 'Harga Jual Lama': 17000,
+      'Harga Jual Baru': 17500, 'Keterangan': 'Kenaikan harga distributor Feb 2026'
+    }],
+    Log_Kulakan: [{
+      'Timestamp': '2026-02-05 09:00:00', 'Barcode': '8991002101128',
+      'Nama Barang': 'Minyak Goreng 1 Liter', 'Harga Kulak': 15500,
+      'Harga Jual': 17500, 'Volume Masuk': 24, 'Total Modal': 372000,
+      'Catatan / Sumber': 'Kulakan lama sebelum aplikasi'
+    }],
+    Log_Transaksi: [
+      {
+        'Timestamp': '2026-01-14 10:15:00', 'ID Anggota': '', 'Nama Pegawai': 'Contoh Nama Pegawai',
+        'Rincian Barang': 'Rekap belanja lama (tanpa HPP/kulak)', 'Total Belanja': 45000,
+        'Total HPP': '', 'Laba Kotor': '', 'Metode Bayar': 'Tunai', 'Status Bayar': 'Lunas'
+      },
+      {
+        'Timestamp': '2026-02-18 11:00:00', 'ID Anggota': '', 'Nama Pegawai': 'Contoh Nama Pegawai',
+        'Rincian Barang': 'Minyak Goreng (2x)', 'Total Belanja': 35000,
+        'Total HPP': 31000, 'Laba Kotor': 4000, 'Metode Bayar': 'Bon', 'Status Bayar': 'Belum Lunas'
+      }
+    ],
+    Log_Operasional: [{
+      'Timestamp': '2026-02-20', 'Kategori': 'Plastik / Kemasan',
+      'Keterangan': 'Beli kantong plastik', 'Nominal': 15000
+    }],
+    Log_Simpanan: [{
+      'Timestamp': '2026-02-01', 'ID Anggota': 'ANG-010', 'Nama Pegawai': 'Contoh Nama Pegawai',
+      'Jenis Simpanan': 'Simpanan Wajib', 'Nominal': 25000, 'Keterangan': 'Simpanan Feb 2026'
+    }],
+    Log_Opname: [{
+      'Timestamp': '2026-02-28', 'Barcode': '8991002101128', 'Nama Barang': 'Minyak Goreng 1 Liter',
+      'Stok Sistem': 22, 'Stok Fisik': 20, 'Selisih': -2, 'Alasan / Catatan': 'Opname awal migrasi'
+    }]
+  };
+
+  Object.keys(templates).forEach(sheetName => {
+    const ws = XLSX.utils.json_to_sheet(templates[sheetName]);
+    autoLebarKolomSheet_(ws, templates[sheetName]);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  });
+
+  XLSX.writeFile(wb, 'Template_Import_Koperasi_V6.xlsx');
+  showToast('Template Excel multi-sheet berhasil diunduh.', 'success', 'Template Import');
+}
+
+function tebakTargetSheetImport_(sheetName, firstRow) {
+  const sn = String(sheetName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (sn.includes('panduan') || sn.includes('petunjuk') || sn.includes('readme')) return '';
+  if (sn.includes('anggota') || sn.includes('pegawai') || sn.includes('user')) return 'Master_Anggota';
+  if (sn.includes('riwayatharga') || sn.includes('perubahanharga') || sn.includes('harga')) return 'Riwayat_Harga';
+  if (sn.includes('kulak') || sn.includes('pembelian') || sn.includes('restok')) return 'Log_Kulakan';
+  if (sn.includes('transaksi') || sn.includes('belanja') || sn.includes('penjualan') || sn.includes('kasir')) return 'Log_Transaksi';
+  if (sn.includes('operasional') || sn.includes('biaya') || sn.includes('pengeluaran')) return 'Log_Operasional';
+  if (sn.includes('simpanan') || sn.includes('iuran')) return 'Log_Simpanan';
+  if (sn.includes('opname')) return 'Log_Opname';
+  if (sn.includes('barang') || sn.includes('produk') || sn.includes('stok')) return 'Master_Barang';
+
+  // Fallback tebak dari kolom header
+  const keys = Object.keys(firstRow || {}).join('|').toLowerCase();
+  if (keys.includes('total belanja') || keys.includes('rincian')) return 'Log_Transaksi';
+  if (keys.includes('volume masuk') || keys.includes('total modal')) return 'Log_Kulakan';
+  if (keys.includes('harga kulak lama') || keys.includes('harga jual baru')) return 'Riwayat_Harga';
+  if (keys.includes('barcode') && keys.includes('harga jual')) return 'Master_Barang';
+  if (keys.includes('nip') || keys.includes('jabatan')) return 'Master_Anggota';
+  return 'Log_Transaksi';
+}
+
+function handlePilihFileImportExcel(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  const wrap = document.getElementById('wrapPreviewImportExcel');
+  const listEl = document.getElementById('listSheetImportPreview');
+  if (!file || typeof XLSX === 'undefined') return;
+
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    try {
+      const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array', cellDates: false });
+      IMPORT_WORKBOOK_SHEETS = [];
+
+      wb.SheetNames.forEach(sn => {
+        const ws = wb.Sheets[sn];
+        const rows = XLSX.utils.sheet_to_json(ws, { defval: '', raw: true });
+        if (!rows || rows.length === 0) return;
+        const target = tebakTargetSheetImport_(sn, rows[0]);
+        if (!target) return;
+        IMPORT_WORKBOOK_SHEETS.push({
+          sourceName: sn,
+          targetKey: target,
+          rows: rows,
+          selected: true
+        });
+      });
+
+      if (IMPORT_WORKBOOK_SHEETS.length === 0) {
+        wrap.classList.add('d-none');
+        showToast('Tidak ditemukan sheet data yang valid pada file Excel tersebut.', 'warning');
+        return;
+      }
+
+      const targetOptions = [
+        'Master_Anggota', 'Master_Barang', 'Riwayat_Harga',
+        'Log_Kulakan', 'Log_Transaksi', 'Log_Operasional',
+        'Log_Simpanan', 'Log_Opname'
+      ];
+
+      listEl.innerHTML = '';
+      IMPORT_WORKBOOK_SHEETS.forEach((s, idx) => {
+        const optsHtml = targetOptions.map(t => `<option value="${t}" ${t === s.targetKey ? 'selected' : ''}>${t}</option>`).join('');
+        listEl.innerHTML += `
+          <div class="d-flex align-items-center justify-content-between gap-2 py-1 border-bottom">
+            <div class="form-check mb-0">
+              <input class="form-check-input" type="checkbox" id="chkImpSh_${idx}" checked onchange="IMPORT_WORKBOOK_SHEETS[${idx}].selected = this.checked">
+              <label class="form-check-label fw-semibold" for="chkImpSh_${idx}">
+                ${escHtml(s.sourceName)} <span class="badge badge-soft-secondary">${s.rows.length} baris</span>
+              </label>
+            </div>
+            <select class="form-select form-select-sm" style="width:155px; font-size:0.75rem;" onchange="IMPORT_WORKBOOK_SHEETS[${idx}].targetKey = this.value">
+              ${optsHtml}
+            </select>
+          </div>`;
+      });
+
+      wrap.classList.remove('d-none');
+      showToast(`File Excel dibaca: ${IMPORT_WORKBOOK_SHEETS.length} sheet siap diimport.`, 'info');
+    } catch (err) {
+      showToast('Gagal membaca file Excel: ' + (err.message || err), 'danger');
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+async function prosesImportExcelKeServer() {
+  if (isBusy) return;
+  const dipilih = IMPORT_WORKBOOK_SHEETS.filter(s => s.selected && s.rows.length > 0);
+  if (dipilih.length === 0) {
+    showToast('Pilih minimal 1 sheet Excel untuk diimport.', 'warning');
+    return;
+  }
+
+  // Urutkan otomatis agar Master Anggota & Master Barang masuk terlebih dahulu sebelum Log Transaksi/Kulakan
+  const prioritas = {
+    Master_Anggota: 1, Master_Barang: 2, Riwayat_Harga: 3,
+    Log_Kulakan: 4, Log_Transaksi: 5, Log_Operasional: 6,
+    Log_Simpanan: 7, Log_Opname: 8
+  };
+  dipilih.sort((a, b) => (prioritas[a.targetKey] || 9) - (prioritas[b.targetKey] || 9));
+
+  const totalBaris = dipilih.reduce((acc, s) => acc + s.rows.length, 0);
+  const ok = await tanyaKonfirmasi(
+    `Import ${dipilih.length} sheet (${totalBaris} baris data) dari file Excel ke Google Sheet?\n\nID yang sudah ada otomatis dilewati agar tidak terjadi duplikasi.`,
+    { judul: 'Import Data Excel (.xlsx)', teksYa: 'Ya, Mulai Import' }
+  );
+  if (!ok) return;
+
+  const options = {
+    modeMaster: document.getElementById('importModeMaster')?.value || 'SKIP',
+    modeHpp: document.getElementById('importModeHpp')?.value || 'TANPA_HPP',
+    persenMargin: Number(document.getElementById('importPersenMargin')?.value) || 10,
+    autoBuatAnggota: Boolean(document.getElementById('chkImportAutoAnggota')?.checked),
+    timpaStokBarang: Boolean(document.getElementById('chkImportTimpaStok')?.checked),
+    updateStokKulakan: Boolean(document.getElementById('chkImportUpdateStokKulak')?.checked)
+  };
+
+  let sumMasuk = 0;
+  let sumUpdate = 0;
+  let sumLewat = 0;
+
+  try {
+    for (let i = 0; i < dipilih.length; i++) {
+      const sh = dipilih[i];
+      // Kirim per potongan 250 baris agar aman dari batas payload & waktu eksekusi Apps Script
+      const chunkSize = 250;
+      for (let start = 0; start < sh.rows.length; start += chunkSize) {
+        const chunk = sh.rows.slice(start, start + chunkSize);
+        setBusy(true, `Mengimport ${sh.targetKey} (${Math.min(start + chunkSize, sh.rows.length)}/${sh.rows.length})...`);
+        const res = await callServer('importDataBatch', sh.targetKey, chunk, options, PIN_PENGELOLA_AKTIF);
+        sumMasuk += Number(res.masuk) || 0;
+        sumUpdate += Number(res.diperbarui) || 0;
+        sumLewat += Number(res.dilewati) || 0;
+      }
+    }
+
+    document.getElementById('inputFileImportExcel').value = '';
+    document.getElementById('wrapPreviewImportExcel').classList.add('d-none');
+    IMPORT_WORKBOOK_SHEETS = [];
+
+    showToast(
+      `Import Excel selesai! ${sumMasuk} data baru masuk, ${sumUpdate} diperbarui, ${sumLewat} dilewati.`,
+      'success',
+      'Import Excel Berhasil'
+    );
+    await muatData('Menyinkronkan data hasil import...');
+  } catch (err) {
+    setBusy(false);
+    showToast('Import terhenti: ' + (err.message || err), 'danger');
+  }
 }
