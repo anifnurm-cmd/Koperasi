@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Koperasi Pegawai Madrasah — Sistem Terpadu V5.1</title>
+  <title>Koperasi Pegawai Madrasah — Sistem Terpadu V6</title>
 
   <!-- Font Modern: Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,16 +15,30 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" rel="stylesheet">
 
-  <!-- Tema Kustom V5.1 -->
+  <!-- Tema Kustom V6 -->
   <link href="styles.css" rel="stylesheet">
 
-  <!-- Library Terkunci via jsDelivr: Decoder Barcode, Excel, Barcode Generator & Searchable Dropdown -->
+  <!-- Library Terkunci via jsDelivr: Decoder Barcode, Excel (.xlsx), Barcode Generator & Searchable Dropdown -->
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
 </head>
 <body>
+
+<!-- ==================== LAYAR PROTEKSI ANTI-INSPECT ==================== -->
+<div id="devtoolsShield" class="no-print" aria-hidden="true">
+  <div class="shield-card">
+    <i class="bi bi-shield-lock-fill text-warning fs-1 d-block mb-2"></i>
+    <h5 class="fw-bold mb-2">Akses Inspeksi Dibatasi</h5>
+    <p class="small text-secondary mb-3">
+      Tutup panel Developer Tools (Inspect Element) untuk kembali menggunakan aplikasi koperasi secara aman.
+    </p>
+    <button type="button" class="btn btn-emerald btn-sm px-3" onclick="cekStatusDevTools(true)">
+      <i class="bi bi-arrow-clockwise me-1"></i> Cek Ulang
+    </button>
+  </div>
+</div>
 
 <!-- ==================== OVERLAY LOADING ANTI-KLIK GANDA ==================== -->
 <div id="busyOverlay" class="no-print" aria-live="polite">
@@ -37,183 +51,251 @@
 <!-- ==================== TOAST NOTIFIKASI IN-APP ==================== -->
 <div id="toastContainer" class="toast-container position-fixed top-0 end-0 p-3 no-print"></div>
 
-<!-- Elemen Decoder ZXing Tersembunyi untuk Pipeline Auto-Enhance -->
+<!-- Elemen Decoder ZXing Tersembunyi -->
 <div id="qrDecoderHidden" aria-hidden="true"></div>
 
 <!-- ==================== ANTARMUKA LAYAR UTAMA ==================== -->
 <div class="screen-ui">
 
-  <!-- Header Navbar -->
+  <!-- Header Navbar (Link Deployment Dipindahkan ke Dalam Panel Pengelola) -->
   <header class="app-navbar shadow-sm no-print">
-    <div class="container-xl px-3">
-      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <div class="d-flex align-items-center gap-2 text-white">
+    <div class="container-xl px-2 px-md-3">
+      <div class="d-flex align-items-center justify-content-between gap-2">
+        <div class="d-flex align-items-center gap-2 text-white min-w-0">
           <span class="brand-icon"><i class="bi bi-shop-window"></i></span>
-          <div>
-            <div class="brand-title" id="txtNamaKoperasi">Koperasi Pegawai Madrasah</div>
-            <span class="brand-subtitle">Sistem POS, Stok &amp; SHU Terpadu</span>
+          <div class="text-truncate">
+            <div class="brand-title text-truncate" id="txtNamaKoperasi">Koperasi Pegawai Madrasah</div>
+            <span class="brand-subtitle">Sistem POS, Stok, Verifikasi &amp; SHU Terpadu</span>
           </div>
         </div>
 
-        <div class="d-flex flex-wrap align-items-center gap-2">
-          <span id="badgeMode" class="badge bg-white text-success fw-semibold px-3 py-2 rounded-pill">
+        <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
+          <span id="badgeMode" class="badge bg-white text-success fw-semibold px-2 px-sm-3 py-1 py-sm-2 rounded-pill d-none d-sm-inline-flex align-items-center">
             <i class="bi bi-cart3 me-1"></i> Mode Kasir
           </span>
-          <button type="button" class="btn btn-outline-light btn-sm fw-semibold" onclick="muatData()" title="Sinkronkan ulang dari Google Sheet">
-            <i class="bi bi-arrow-clockwise"></i><span class="d-none d-sm-inline ms-1">Refresh</span>
+          <button type="button" class="btn btn-outline-light btn-sm fw-semibold px-2" onclick="muatData()" title="Sinkronkan ulang dari Google Sheet">
+            <i class="bi bi-arrow-clockwise"></i><span class="d-none d-md-inline ms-1">Refresh</span>
           </button>
-          <button type="button" class="btn btn-outline-light btn-sm" onclick="bukaModalApiConfig()" title="Atur URL API Google Sheet">
-            <i class="bi bi-link-45deg"></i>
+          <button id="btnLoginAdmin" type="button" class="btn btn-warning btn-sm fw-bold text-dark px-2 px-sm-3" data-bs-toggle="modal" data-bs-target="#modalPinAdmin">
+            <i class="bi bi-shield-lock-fill me-1"></i>Pengelola
           </button>
-          <button id="btnLoginAdmin" type="button" class="btn btn-warning btn-sm fw-bold text-dark" data-bs-toggle="modal" data-bs-target="#modalPinAdmin">
-            <i class="bi bi-shield-lock-fill me-1"></i> Pengelola
-          </button>
-          <button id="btnLogoutAdmin" type="button" class="btn btn-danger btn-sm fw-bold d-none" onclick="logoutAdmin()">
-            <i class="bi bi-lock-fill me-1"></i> Kunci
+          <button id="btnLogoutAdmin" type="button" class="btn btn-danger btn-sm fw-bold px-2 px-sm-3 d-none" onclick="logoutAdmin()">
+            <i class="bi bi-lock-fill me-1"></i>Kunci
           </button>
         </div>
       </div>
     </div>
   </header>
 
-  <!-- Navigasi Menu Utama (Scrollable Rapi di Mobile & Desktop) -->
+  <!-- Navigasi Menu Utama dengan Indikator Overflow Kiri & Kanan (Panah + Gradasi Fade) -->
   <div class="nav-shell no-print">
-    <div class="container-xl px-3">
-      <ul class="nav nav-pills nav-scroll" id="mainTab" role="tablist">
-        <li class="nav-item">
-          <button class="nav-link active" id="btn-tab-kasir" data-bs-toggle="pill" data-bs-target="#tab-kasir" type="button">
-            <i class="bi bi-cart-check me-1"></i> Kasir Belanja
-          </button>
-        </li>
+    <div class="container-xl px-2 px-md-3">
+      <div class="nav-scroll-wrapper" id="navScrollWrapper">
+        <div class="nav-fade nav-fade-left" aria-hidden="true"></div>
+        <button type="button" class="nav-arrow-btn nav-arrow-left" id="btnNavLeft" onclick="geserTabNav(-1)" title="Lihat tab sebelumnya" aria-label="Geser tab ke kiri">
+          <i class="bi bi-chevron-left"></i>
+        </button>
 
-        <li class="nav-item d-none" id="nav-wajib">
-          <button class="nav-link" id="btn-tab-wajib" data-bs-toggle="pill" data-bs-target="#tab-wajib" type="button">
-            <i class="bi bi-calendar2-check me-1"></i> Wajib Belanja
-          </button>
-        </li>
+        <ul class="nav nav-pills nav-scroll" id="mainTab" role="tablist">
+          <li class="nav-item">
+            <button class="nav-link active" id="btn-tab-kasir" data-bs-toggle="pill" data-bs-target="#tab-kasir" type="button">
+              <i class="bi bi-cart-check me-1"></i> Kasir Belanja
+            </button>
+          </li>
 
-        <li class="nav-item admin-only">
-          <button class="nav-link" id="btn-tab-kulakan" data-bs-toggle="pill" data-bs-target="#tab-kulakan" type="button">
-            <i class="bi bi-box-seam me-1"></i> Kulakan &amp; Barcode
-          </button>
-        </li>
+          <li class="nav-item d-none" id="nav-wajib">
+            <button class="nav-link" id="btn-tab-wajib" data-bs-toggle="pill" data-bs-target="#tab-wajib" type="button">
+              <i class="bi bi-calendar2-check me-1"></i> Wajib Belanja
+            </button>
+          </li>
 
-        <li class="nav-item admin-only">
-          <button class="nav-link" id="btn-tab-riwayat" data-bs-toggle="pill" data-bs-target="#tab-riwayat" type="button">
-            <i class="bi bi-clock-history me-1"></i> Riwayat &amp; Batal
-          </button>
-        </li>
+          <li class="nav-item admin-only">
+            <button class="nav-link" id="btn-tab-verifikasi" data-bs-toggle="pill" data-bs-target="#tab-verifikasi" type="button">
+              <i class="bi bi-patch-check me-1"></i> Verifikasi Bayar
+              <span id="badgeVerifPending" class="badge bg-danger text-white nav-badge-count d-none">0</span>
+            </button>
+          </li>
 
-        <li class="nav-item admin-only">
-          <button class="nav-link" id="btn-tab-bon" data-bs-toggle="pill" data-bs-target="#tab-bon" type="button">
-            <i class="bi bi-receipt-cutoff me-1"></i> Potong Gaji
-          </button>
-        </li>
+          <li class="nav-item admin-only">
+            <button class="nav-link" id="btn-tab-kulakan" data-bs-toggle="pill" data-bs-target="#tab-kulakan" type="button">
+              <i class="bi bi-box-seam me-1"></i> Kulakan &amp; Nota AI
+            </button>
+          </li>
 
-        <li class="nav-item admin-only">
-          <button class="nav-link" id="btn-tab-keuangan" data-bs-toggle="pill" data-bs-target="#tab-keuangan" type="button">
-            <i class="bi bi-wallet2 me-1"></i> Biaya &amp; Simpanan
-          </button>
-        </li>
+          <li class="nav-item admin-only">
+            <button class="nav-link" id="btn-tab-riwayat" data-bs-toggle="pill" data-bs-target="#tab-riwayat" type="button">
+              <i class="bi bi-clock-history me-1"></i> Riwayat &amp; Batal
+            </button>
+          </li>
 
-        <li class="nav-item d-none" id="nav-shu">
-          <button class="nav-link" id="btn-tab-shu" data-bs-toggle="pill" data-bs-target="#tab-shu" type="button">
-            <i class="bi bi-cash-coin me-1"></i> SHU &amp; Slip Lebaran
-          </button>
-        </li>
+          <li class="nav-item admin-only">
+            <button class="nav-link" id="btn-tab-keuangan" data-bs-toggle="pill" data-bs-target="#tab-keuangan" type="button">
+              <i class="bi bi-wallet2 me-1"></i> Biaya &amp; Simpanan
+            </button>
+          </li>
 
-        <li class="nav-item admin-only">
-          <button class="nav-link" id="btn-tab-master" data-bs-toggle="pill" data-bs-target="#tab-master" type="button">
-            <i class="bi bi-database-lock me-1"></i> Stok, Opname &amp; Anggota
-          </button>
-        </li>
+          <li class="nav-item d-none" id="nav-shu">
+            <button class="nav-link" id="btn-tab-shu" data-bs-toggle="pill" data-bs-target="#tab-shu" type="button">
+              <i class="bi bi-cash-coin me-1"></i> SHU &amp; Slip Lebaran
+            </button>
+          </li>
 
-        <li class="nav-item admin-only">
-          <button class="nav-link" id="btn-tab-admin" data-bs-toggle="pill" data-bs-target="#tab-admin" type="button">
-            <i class="bi bi-sliders me-1"></i> Panel Admin
-          </button>
-        </li>
-      </ul>
+          <li class="nav-item admin-only">
+            <button class="nav-link" id="btn-tab-master" data-bs-toggle="pill" data-bs-target="#tab-master" type="button">
+              <i class="bi bi-database-lock me-1"></i> Stok, Opname &amp; Anggota
+            </button>
+          </li>
+
+          <li class="nav-item admin-only">
+            <button class="nav-link" id="btn-tab-admin" data-bs-toggle="pill" data-bs-target="#tab-admin" type="button">
+              <i class="bi bi-sliders me-1"></i> Panel Admin
+            </button>
+          </li>
+        </ul>
+
+        <button type="button" class="nav-arrow-btn nav-arrow-right" id="btnNavRight" onclick="geserTabNav(1)" title="Masih ada tab di sebelah kanan" aria-label="Geser tab ke kanan">
+          <i class="bi bi-chevron-right"></i>
+        </button>
+        <div class="nav-fade nav-fade-right" aria-hidden="true"></div>
+      </div>
     </div>
   </div>
 
   <!-- Konten Utama -->
-  <main class="container-xl px-3 py-3 py-md-4">
+  <main class="container-xl px-2 px-md-3 py-3 py-md-4 main-shell">
 
-    <!-- Banner Koneksi API Belum Diatur -->
-    <div id="bannerApiBelumDiatur" class="alert alert-danger d-none justify-content-between align-items-center flex-wrap gap-2 rounded-3 mb-3 no-print">
-      <div>
+    <!-- Banner Koneksi API Belum Diatur (Arahkan ke Login Pengelola) -->
+    <div id="bannerApiBelumDiatur" class="alert alert-danger d-none justify-content-between align-items-center flex-wrap gap-2 rounded-3 mb-2 py-2 px-3 no-print">
+      <div class="small">
         <i class="bi bi-plug-fill me-2"></i>
-        <strong>Server Google Sheet belum terhubung:</strong> Masukkan URL Web App Apps Script (Container) agar data dapat dimuat.
+        <strong>Server belum terhubung:</strong> Login sebagai Pengelola untuk mengatur URL Deployment di <em>Panel Admin</em>.
       </div>
-      <button type="button" class="btn btn-danger btn-sm fw-bold" onclick="bukaModalApiConfig()">Atur URL Server</button>
+      <button type="button" class="btn btn-danger btn-sm fw-bold" data-bs-toggle="modal" data-bs-target="#modalPinAdmin">Login Pengelola</button>
+    </div>
+
+    <!-- Banner Saran Migrasi Database V5 -> V6 (Khusus Pengelola) -->
+    <div id="bannerMigrasiV6" class="alert alert-info d-none justify-content-between align-items-center flex-wrap gap-2 rounded-3 py-2 px-3 mb-2 no-print admin-only">
+      <div class="small">
+        <i class="bi bi-database-up me-2 text-primary"></i>
+        <strong>Deteksi Data V5:</strong> Sebagian transaksi lama masih memakai label lama (<em>Potong Gaji / Tunai QRIS</em>). Klik tombol ini untuk mengonversi aman ke format V6 tanpa menghapus data.
+      </div>
+      <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="jalankanMigrasiV6()">
+        <i class="bi bi-magic me-1"></i> Migrasi Data V5 → V6
+      </button>
     </div>
 
     <!-- Banner Peringatan Stok Menipis (Khusus Pengelola) -->
-    <div id="bannerStokMenipis" class="alert alert-warning d-none justify-content-between align-items-center flex-wrap gap-2 rounded-3 py-2 px-3 mb-3 no-print">
+    <div id="bannerStokMenipis" class="alert alert-warning d-none justify-content-between align-items-center flex-wrap gap-2 rounded-3 py-2 px-3 mb-2 no-print admin-only">
       <div class="small">
         <i class="bi bi-exclamation-triangle-fill me-2 text-danger"></i>
-        <strong>Peringatan Stok Menipis:</strong> <span id="txtRingkasanMenipis"></span>
+        <strong>Stok Menipis:</strong> <span id="txtRingkasanMenipis"></span>
       </div>
-      <button type="button" class="btn btn-sm btn-outline-dark fw-semibold" onclick="bukaTab('btn-tab-master')">Lihat Daftar Belanja</button>
+      <button type="button" class="btn btn-sm btn-outline-dark fw-semibold" onclick="bukaTab('btn-tab-master')">Lihat Daftar</button>
     </div>
 
     <!-- ==================== KONTEN SEMUA TAB ==================== -->
     <div class="tab-content">
 
-      <!-- ================= TAB 1: KASIR BELANJA (POS) ================= -->
+      <!-- ================= TAB 1: KASIR BELANJA (HP 1 LAYAR + TANGGAL MANUAL ADMIN) ================= -->
       <div class="tab-pane fade show active" id="tab-kasir">
-        <div class="row g-3 align-items-start">
+        <div class="row g-2 g-md-3 align-items-start">
 
-          <!-- Kolom Kiri: Data Pembeli & Live Barcode Scanner Auto-Enhance -->
+          <!-- Kolom Kiri (Desktop) / Bagian Atas Padat (HP): Pembeli, Metode Bayar & Scan Barang -->
           <div class="col-lg-5">
-            <!-- Kartu Pembeli (Searchable Dropdown Pegawai) -->
-            <div class="app-card mb-3">
-              <div class="app-card-header">
-                <h6 class="section-title"><i class="bi bi-person-badge-fill"></i> Data Pembeli (Pegawai)</h6>
-                <span class="badge badge-soft-success small">Wajib Dipilih</span>
-              </div>
+
+            <!-- Kartu 1: Pembeli & Metode Bayar (Tunai / Bon) -->
+            <div class="app-card pos-compact-card mb-2 mb-md-3">
               <div class="app-card-body">
-                <div class="mb-2">
-                  <label for="posAnggota" class="form-label small fw-semibold text-muted mb-1">Cari &amp; Pilih Nama Pegawai</label>
-                  <select id="posAnggota" placeholder="Ketik nama, jabatan, atau NIP pegawai..."></select>
-                </div>
+                <div class="row g-2 align-items-end">
+                  <div class="col-12">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                      <label for="posAnggota" class="form-label small fw-bold text-dark mb-0 pos-label-mobile">
+                        <i class="bi bi-person-badge-fill text-success me-1"></i>1. Nama Pembeli
+                      </label>
+                      <span class="small text-muted" style="font-size:0.72rem;">Ketik untuk cari</span>
+                    </div>
+                    <select id="posAnggota" placeholder="Ketik nama pegawai..."></select>
+                  </div>
 
-                <!-- Indikator Status Wajib Belanja -->
-                <div id="infoWajibPos" class="alert py-2 px-3 small mb-2 d-none"></div>
+                  <!-- Indikator Status Wajib Belanja Ringkas -->
+                  <div class="col-12">
+                    <div id="infoWajibPos" class="alert py-1 px-2 small mb-0 d-none" style="font-size:0.76rem;"></div>
+                  </div>
 
-                <div>
-                  <label for="posMetode" class="form-label small fw-semibold text-muted mb-1">Metode Pembayaran</label>
-                  <select id="posMetode" class="form-select form-select-sm">
-                    <option value="Tunai / QRIS">Tunai / QRIS (Lunas Langsung)</option>
-                    <option value="Potong Gaji">Bon / Potong Gaji Bulanan</option>
-                  </select>
+                  <!-- Pilih Metode Pembayaran: HANYA TUNAI & BON (Tombol Besar Intuitif) -->
+                  <div class="col-12">
+                    <label class="form-label small fw-bold text-dark mb-1 pos-label-mobile d-block">
+                      <i class="bi bi-cash-coin text-success me-1"></i>2. Pembayaran
+                    </label>
+                    <input type="hidden" id="posMetode" value="Tunai">
+                    <div class="pay-toggle-group" role="group" aria-label="Pilih metode pembayaran">
+                      <button type="button" id="btnMetodeTunai" class="pay-toggle-btn active-tunai" onclick="pilihMetodeBayar('Tunai')">
+                        <i class="bi bi-cash-stack"></i> Tunai
+                      </button>
+                      <button type="button" id="btnMetodeBon" class="pay-toggle-btn" onclick="pilihMetodeBayar('Bon')">
+                        <i class="bi bi-journal-bookmark-fill"></i> Bon
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Khusus Pengelola: Input Tanggal Manual (Default Hari Ini -> Otomatis Tanggal Terakhir Input Manual saat Edit) -->
+                  <div class="col-12 admin-only">
+                    <div class="border rounded-3 bg-light p-2 mt-1">
+                      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <div class="form-check form-switch mb-0">
+                          <input class="form-check-input" type="checkbox" id="chkPosTanggalManual" onchange="toggleTanggalManualPos()">
+                          <label class="form-check-label small fw-bold text-dark" for="chkPosTanggalManual">
+                            <i class="bi bi-calendar-event text-primary me-1"></i>Edit Tanggal (Input Manual)
+                          </label>
+                        </div>
+                        <span class="badge badge-soft-secondary" id="badgeInfoTglPos" style="font-size:0.7rem;">Hari Ini</span>
+                      </div>
+                      <div id="wrapPosTanggalManual" class="mt-2 d-none">
+                        <div class="row g-2 align-items-center">
+                          <div class="col-7">
+                            <input type="date" id="posTanggalManual" class="form-control form-control-sm fw-semibold" onchange="simpanPreferensiTglManual()">
+                          </div>
+                          <div class="col-5">
+                            <div class="form-check mb-0">
+                              <input class="form-check-input" type="checkbox" id="chkPosPotongStok" checked>
+                              <label class="form-check-label small" for="chkPosPotongStok" title="Hilangkan centang jika ini catatan transaksi lampau yang stok fisiknya sudah sesuai saat ini">
+                                Potong stok
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="text-muted mt-1" style="font-size:0.7rem;">
+                          Otomatis memuat tanggal terakhir input manual agar input susulan tidak perlu memilih ulang.
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
 
-            <!-- Kartu Scan Live Barcode + Auto-Enhance & Pencarian Barang -->
-            <div class="app-card">
+            <!-- Kartu 2: Kamera Scan & Cari Barang -->
+            <div class="app-card pos-compact-card">
               <div class="app-card-header">
-                <h6 class="section-title"><i class="bi bi-upc-scan"></i> Scan &amp; Cari Barang</h6>
-                <button id="btnCamPOS" type="button" class="btn btn-emerald btn-sm" onclick="toggleCameraScanner('POS')">
-                  <i class="bi bi-camera-video-fill me-1"></i> Mulai Live Scan
+                <h6 class="section-title"><i class="bi bi-upc-scan"></i> 3. Scan / Cari Barang</h6>
+                <button id="btnCamPOS" type="button" class="btn btn-emerald btn-sm py-1 px-2" onclick="toggleCameraScanner('POS')">
+                  <i class="bi bi-camera-video-fill me-1"></i> Buka Kamera
                 </button>
               </div>
               <div class="app-card-body">
 
-                <!-- Live Camera Scanner Shell POS (Auto-Enhance + Digital Zoom) -->
+                <!-- Live Camera Scanner Shell POS (Auto-Enhance Default MATI) -->
                 <div id="scannerShellPOS" class="scanner-shell">
                   <div class="scanner-toolbar">
                     <select id="camSelectPOS" class="form-select form-select-sm" onchange="gantiKameraAktif('POS', this.value)" title="Pilih Kamera"></select>
                     <div class="d-flex align-items-center gap-1">
-                      <select id="zoomSelectPOS" class="form-select form-select-sm" style="width:72px;" onchange="aturZoomScanner('POS', this.value)" title="Digital Zoom">
-                        <option value="1">1x</option>
+                      <select id="zoomSelectPOS" class="form-select form-select-sm" style="width:66px;" onchange="aturZoomScanner('POS', this.value)" title="Digital Zoom">
+                        <option value="1" selected>1x</option>
                         <option value="1.5">1.5x</option>
                         <option value="2">2x</option>
                         <option value="2.5">2.5x</option>
                       </select>
-                      <button id="btnEnhancePOS" type="button" class="btn btn-success btn-sm" onclick="toggleAutoEnhance('POS')" title="Auto-Enhance Kontras & Ketajaman">
+                      <button id="btnEnhancePOS" type="button" class="btn btn-outline-secondary btn-sm" onclick="toggleAutoEnhance('POS')" title="Auto-Enhance (Default Mati)">
                         <i class="bi bi-magic"></i>
                       </button>
                       <button id="btnTorchPOS" type="button" class="btn btn-outline-warning btn-sm d-none" onclick="toggleSenterKamera('POS')" title="Nyalakan/Matikan Senter">
@@ -231,74 +313,73 @@
                     </div>
                   </div>
                   <div class="scanner-footer-bar">
-                    <span><span class="live-dot me-1"></span><span id="statusScanPOS">Arahkan garis barcode ke kotak hijau...</span></span>
-                    <span id="badgeEnhancePOS" class="badge bg-success">Enhance ON</span>
+                    <span class="text-truncate"><span class="live-dot me-1"></span><span id="statusScanPOS">Arahkan garis barcode ke kotak hijau...</span></span>
+                    <span id="badgeEnhancePOS" class="badge bg-secondary flex-shrink-0">Normal (1x)</span>
                   </div>
                 </div>
 
-                <!-- Input Scanner USB / Manual Barcode -->
-                <label for="posBarcodeInput" class="form-label small fw-semibold text-muted mb-1">Scan USB / Ketik Kode Barcode</label>
-                <div class="input-group mb-3">
-                  <span class="input-group-text bg-light"><i class="bi bi-upc"></i></span>
-                  <input type="text" id="posBarcodeInput" class="form-control" placeholder="Scan USB atau ketik kode lalu Enter..." onkeypress="handleEnterPos(event)" autocomplete="off">
-                  <input type="number" id="posQtyInput" class="form-control text-center fw-semibold" style="max-width:74px;" value="1" min="1" title="Jumlah Volume">
-                  <button type="button" class="btn btn-emerald" onclick="tambahKeKeranjangManual()">Tambah</button>
+                <!-- Searchable Dropdown Barang (Paling Mudah untuk Pengguna Awam di HP) -->
+                <div class="mb-2">
+                  <select id="posPilihBarang" placeholder="Cari nama barang / ketik barcode..."></select>
                 </div>
 
-                <!-- Searchable Dropdown Barang Manual -->
-                <div>
-                  <label for="posPilihBarang" class="form-label small fw-semibold text-muted mb-1">Atau Cari Barang Manual (Nama / Barcode / Kategori)</label>
-                  <select id="posPilihBarang" placeholder="Ketik nama barang atau kode barcode..."></select>
+                <!-- Input Scanner USB / Manual Barcode (Ringkas 1 Baris) -->
+                <div class="input-group input-group-sm">
+                  <span class="input-group-text bg-light"><i class="bi bi-upc"></i></span>
+                  <input type="text" id="posBarcodeInput" class="form-control" placeholder="Scan USB / ketik kode..." onkeypress="handleEnterPos(event)" autocomplete="off">
+                  <input type="number" id="posQtyInput" class="form-control text-center fw-semibold" style="max-width:56px;" value="1" min="1" title="Jumlah">
+                  <button type="button" class="btn btn-emerald" onclick="tambahKeKeranjangManual()">+</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Kolom Kanan: Keranjang Belanja & Checkout -->
+          <!-- Kolom Kanan (Desktop) / Langsung Terlihat di Bawah Scan (HP): Keranjang & Simpan -->
           <div class="col-lg-7">
             <div class="app-card">
               <div class="app-card-header">
                 <h6 class="section-title">
-                  <i class="bi bi-basket2-fill"></i> Keranjang Belanja
+                  <i class="bi bi-basket2-fill"></i> 4. Keranjang
                   <span id="badgeJumlahItem" class="badge badge-soft-primary rounded-pill ms-1">0 item</span>
                 </h6>
-                <button type="button" class="btn btn-outline-danger btn-sm" onclick="kosongkanKeranjang()">
+                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="kosongkanKeranjang()">
                   <i class="bi bi-trash3 me-1"></i> Reset
                 </button>
               </div>
               <div class="app-card-body">
-                <div class="table-responsive mb-3">
+                <div class="table-responsive pos-cart-scroll mb-2 mb-md-3">
                   <table class="table table-modern align-middle">
-                    <thead>
+                    <thead class="sticky-top">
                       <tr>
                         <th>Barang</th>
-                        <th class="text-end">Harga</th>
-                        <th class="text-center" style="width:118px;">Volume</th>
+                        <th class="text-end d-none d-sm-table-cell">Harga</th>
+                        <th class="text-center" style="width:98px;">Qty</th>
                         <th class="text-end">Subtotal</th>
-                        <th style="width:36px;"></th>
+                        <th style="width:30px;"></th>
                       </tr>
                     </thead>
                     <tbody id="tabelKeranjang">
                       <tr>
-                        <td colspan="5" class="text-center text-muted py-5">
-                          <i class="bi bi-upc-scan fs-2 d-block mb-2 opacity-50"></i>
-                          Belum ada barang. Pindai barcode atau cari barang di sebelah kiri.
+                        <td colspan="5" class="text-center text-muted py-4 cart-empty-cell">
+                          <i class="bi bi-upc-scan fs-4 d-block mb-1 opacity-50"></i>
+                          Belum ada barang. Buka kamera atau cari barang di atas.
                         </td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
 
+                <!-- Total & Tombol Simpan Transaksi (Posisi di Bawah Keranjang) -->
                 <div class="cart-total-panel">
-                  <div class="d-flex justify-content-between align-items-center mb-3">
+                  <div class="d-flex justify-content-between align-items-center mb-2">
                     <div>
-                      <div class="small text-muted fw-semibold text-uppercase">Total Belanja</div>
-                      <div class="small text-muted" id="txtRingkasanQty">0 unit barang</div>
+                      <div class="small text-muted fw-semibold text-uppercase" style="font-size:0.72rem;">Total Belanja</div>
+                      <div class="small text-muted" id="txtRingkasanQty" style="font-size:0.75rem;">0 unit barang</div>
                     </div>
                     <div class="fs-2 fw-extrabold text-success num" id="txtTotalKeranjang">Rp0</div>
                   </div>
                   <button type="button" class="btn btn-emerald w-100 py-2 fs-6 shadow-sm" onclick="prosesCheckout()">
-                    <i class="bi bi-check2-circle me-1"></i> Simpan Transaksi &amp; Potong Stok
+                    <i class="bi bi-check2-circle me-1"></i> Simpan Transaksi
                   </button>
                 </div>
               </div>
@@ -317,8 +398,8 @@
               <small class="text-muted">Target minimal belanja: <strong id="txtTargetWajibLabel">Rp20.000</strong> / bulan (khusus pegawai aktif)</small>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2 no-print">
-              <input type="text" id="cariWajib" class="form-control form-control-sm" style="width:190px;" placeholder="Cari nama / jabatan..." oninput="renderTabelWajibBelanja()">
-              <input type="month" id="filterBulanInput" class="form-control form-control-sm" style="width:150px;" onchange="sinkronFilterBulan(this.value)">
+              <input type="text" id="cariWajib" class="form-control form-control-sm" style="width:185px;" placeholder="Cari nama / jabatan..." oninput="renderTabelWajibBelanja()">
+              <input type="month" id="filterBulanInput" class="form-control form-control-sm" style="width:148px;" onchange="sinkronFilterBulan(this.value)">
               <button type="button" class="btn btn-outline-emerald btn-sm" onclick="exportLaporanExcel('wajib')">
                 <i class="bi bi-file-earmark-excel me-1"></i> Export Excel
               </button>
@@ -345,33 +426,116 @@
         </div>
       </div>
 
-      <!-- ================= TAB 3: KULAKAN & GENERATOR BARCODE (ADMIN) ================= -->
+      <!-- ================= TAB 3: KULAKAN, SCAN NOTA AI & GENERATOR BARCODE (ADMIN) ================= -->
       <div class="tab-pane fade" id="tab-kulakan">
-        <div class="row g-3">
 
-          <!-- Form Kulakan -->
+        <!-- KARTU BARU: INPUT KULAKAN OTOMATIS DARI FOTO NOTA (AI) -->
+        <div class="app-card mb-3 border-success">
+          <div class="app-card-header bg-success bg-opacity-10">
+            <div>
+              <h5 class="section-title"><i class="bi bi-receipt text-success"></i> Input Kulakan Otomatis dari Foto Nota (AI)</h5>
+              <small class="text-muted">Foto nota dibaca AI &amp; dicocokkan otomatis dengan database. Foto tidak disimpan di server.</small>
+            </div>
+            <span id="badgeStatusAiNota" class="badge badge-soft-secondary">AI Siap</span>
+          </div>
+          <div class="app-card-body">
+            <div class="row g-3 align-items-center">
+              <div class="col-md-5">
+                <input type="file" id="inputFileNota" accept="image/*" capture="environment" class="d-none" onchange="handlePilihFileNota(this)">
+                <div class="upload-dropzone" onclick="document.getElementById('inputFileNota').click()">
+                  <div id="notaDropPlaceholder">
+                    <i class="bi bi-camera-fill fs-2 text-success d-block mb-1"></i>
+                    <div class="fw-bold small text-dark">Klik untuk Foto / Upload Nota Kulakan</div>
+                    <div class="text-muted" style="font-size:0.75rem;">JPG / PNG · Otomatis dikompres sebelum dibaca AI</div>
+                  </div>
+                  <div id="notaPreviewWrap" class="d-none">
+                    <img id="imgPreviewNota" class="nota-preview-thumb mb-2" alt="Preview Nota">
+                    <div class="small text-muted">Klik gambar untuk ganti foto nota</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-7">
+                <div class="small text-muted mb-2">
+                  <strong>Alur Cepat:</strong>
+                  <ol class="mb-0 ps-3">
+                    <li>Upload / foto nota kulakan (cukup berisi nama barang, jumlah, &amp; harga beli).</li>
+                    <li>Klik <strong>Baca Nota dengan AI</strong> — sistem otomatis mencocokkan nama mirip ke Master Barang.</li>
+                    <li>Jika barang <strong>belum ada di database</strong>, klik tombol <strong>Scan Barcode</strong> pada baris tersebut (atau <em>Auto Kode</em>), cek harga jual, lalu klik <strong>Approve &amp; Simpan Semua</strong>.</li>
+                  </ol>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                  <button type="button" id="btnProsesNotaAI" class="btn btn-emerald btn-sm fw-semibold" onclick="prosesBacaNotaAI()" disabled>
+                    <i class="bi bi-stars me-1"></i> Baca Nota dengan AI
+                  </button>
+                  <button type="button" class="btn btn-outline-primary btn-sm" onclick="tambahBarisNotaManual()">
+                    <i class="bi bi-plus-circle me-1"></i> Tambah Baris Manual
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="resetReviewNota()">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i> Bersihkan
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Area Review Hasil Ekstrak Nota AI -->
+            <div id="wrapReviewNota" class="mt-3 d-none">
+              <hr class="my-3">
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div>
+                  <h6 class="fw-bold mb-0 small text-uppercase text-success">
+                    <i class="bi bi-list-check me-1"></i> Hasil Ekstraksi Nota — Periksa &amp; Approve
+                  </h6>
+                  <small class="text-muted" id="txtRingkasanNota"></small>
+                </div>
+                <button type="button" class="btn btn-emerald btn-sm fw-bold" onclick="approveSimpanSemuaNota()">
+                  <i class="bi bi-check2-all me-1"></i> Approve &amp; Simpan Tercentang ke Database
+                </button>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-modern align-middle">
+                  <thead>
+                    <tr>
+                      <th style="width:32px;"><input type="checkbox" class="form-check-input" id="chkNotaAll" checked onchange="toggleSemuaCentangNota(this.checked)"></th>
+                      <th>Item Nota &amp; Pencocokan DB</th>
+                      <th style="min-width:175px;">Barcode (Wajib)</th>
+                      <th style="min-width:165px;">Nama Barang Final</th>
+                      <th style="width:76px;" class="text-center">Qty</th>
+                      <th style="width:115px;" class="text-end">Harga Kulak</th>
+                      <th style="width:115px;" class="text-end">Harga Jual</th>
+                      <th style="width:36px;"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="bodyReviewNota"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row g-3">
+          <!-- Form Kulakan Satuan -->
           <div class="col-lg-7">
             <div class="app-card">
               <div class="app-card-header">
-                <h5 class="section-title"><i class="bi bi-box-arrow-in-down"></i> Input Kulakan Barang (Stok Masuk)</h5>
+                <h5 class="section-title"><i class="bi bi-box-arrow-in-down"></i> Input Kulakan Satuan (Stok Masuk)</h5>
                 <button id="btnCamKULAK" type="button" class="btn btn-emerald btn-sm" onclick="toggleCameraScanner('KULAK')">
                   <i class="bi bi-camera-video-fill me-1"></i> Live Scan Barcode
                 </button>
               </div>
               <div class="app-card-body">
 
-                <!-- Live Camera Scanner Shell KULAKAN (Auto-Enhance + Digital Zoom) -->
+                <!-- Live Camera Scanner Shell KULAKAN (Auto-Enhance Default MATI) -->
                 <div id="scannerShellKULAK" class="scanner-shell">
                   <div class="scanner-toolbar">
                     <select id="camSelectKULAK" class="form-select form-select-sm" onchange="gantiKameraAktif('KULAK', this.value)" title="Pilih Kamera"></select>
                     <div class="d-flex align-items-center gap-1">
-                      <select id="zoomSelectKULAK" class="form-select form-select-sm" style="width:72px;" onchange="aturZoomScanner('KULAK', this.value)" title="Digital Zoom">
-                        <option value="1">1x</option>
+                      <select id="zoomSelectKULAK" class="form-select form-select-sm" style="width:66px;" onchange="aturZoomScanner('KULAK', this.value)" title="Digital Zoom">
+                        <option value="1" selected>1x</option>
                         <option value="1.5">1.5x</option>
                         <option value="2">2x</option>
                         <option value="2.5">2.5x</option>
                       </select>
-                      <button id="btnEnhanceKULAK" type="button" class="btn btn-success btn-sm" onclick="toggleAutoEnhance('KULAK')" title="Auto-Enhance Kontras & Ketajaman">
+                      <button id="btnEnhanceKULAK" type="button" class="btn btn-outline-secondary btn-sm" onclick="toggleAutoEnhance('KULAK')" title="Auto-Enhance (Default Mati)">
                         <i class="bi bi-magic"></i>
                       </button>
                       <button id="btnTorchKULAK" type="button" class="btn btn-outline-warning btn-sm d-none" onclick="toggleSenterKamera('KULAK')" title="Nyalakan/Matikan Senter">
@@ -390,11 +554,11 @@
                   </div>
                   <div class="scanner-footer-bar">
                     <span><span class="live-dot me-1"></span><span id="statusScanKULAK">Arahkan garis barcode ke kotak hijau...</span></span>
-                    <span id="badgeEnhanceKULAK" class="badge bg-success">Enhance ON</span>
+                    <span id="badgeEnhanceKULAK" class="badge bg-secondary">Normal (1x)</span>
                   </div>
                 </div>
 
-                <!-- Searchable Dropdown Pilih Barang Terdaftar untuk Restok Cepat -->
+                <!-- Searchable Dropdown Restok Cepat -->
                 <div class="mb-3 bg-light rounded-3 border px-3 py-2">
                   <label for="kulakCariBarang" class="form-label small fw-semibold text-muted mb-1">
                     <i class="bi bi-search me-1"></i> Restok Cepat — Cari Barang Sudah Terdaftar (Opsional)
@@ -502,21 +666,140 @@
               </div>
             </div>
           </div>
-
         </div>
       </div>
 
-      <!-- ================= TAB 4: RIWAYAT & BATAL TRANSAKSI (ADMIN) ================= -->
+      <!-- [BATAS PART 5/8 - tempel Part 6/8 tepat di bawah baris ini] -->
+
+      <!-- ================= TAB 4: VERIFIKASI PEMBAYARAN TUNAI & BON (ADMIN) ================= -->
+      <div class="tab-pane fade" id="tab-verifikasi">
+        <!-- Ringkasan KPI Verifikasi -->
+        <div class="row g-2 g-md-3 mb-3">
+          <div class="col-4">
+            <div class="kpi-card">
+              <div>
+                <div class="kpi-label">Tunai Belum Dicek</div>
+                <div class="kpi-value text-warning-emphasis num" id="verifTunaiPending">0 trx</div>
+                <small class="text-muted num" id="verifTunaiPendingRp">Rp0</small>
+              </div>
+              <span class="kpi-icon bg-warning bg-opacity-25 text-warning-emphasis d-none d-sm-inline-flex"><i class="bi bi-hourglass-split"></i></span>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="kpi-card">
+              <div>
+                <div class="kpi-label">Bon Belum Dibayar</div>
+                <div class="kpi-value text-danger num" id="verifBonBelum">Rp0</div>
+                <small class="text-muted num" id="verifBonBelumCount">0 trx</small>
+              </div>
+              <span class="kpi-icon bg-danger bg-opacity-10 text-danger d-none d-sm-inline-flex"><i class="bi bi-journal-x"></i></span>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="kpi-card">
+              <div>
+                <div class="kpi-label">Bon Sudah Lunas</div>
+                <div class="kpi-value text-success num" id="verifBonLunas">Rp0</div>
+                <small class="text-muted">Bulan dipilih</small>
+              </div>
+              <span class="kpi-icon bg-success bg-opacity-10 text-success d-none d-sm-inline-flex"><i class="bi bi-patch-check-fill"></i></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tabel 1: Verifikasi Per Transaksi (Tunai Betul/Tidak & Bon Lunas/Belum) -->
+        <div class="app-card mb-3">
+          <div class="app-card-header">
+            <div>
+              <h5 class="section-title"><i class="bi bi-patch-check-fill"></i> Verifikasi Pembayaran Per Transaksi</h5>
+              <small class="text-muted">Pastikan transaksi <strong>Tunai</strong> benar-benar diterima (atau alihkan ke Bon) &amp; tandai <strong>Bon</strong> yang sudah dibayar</small>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+              <select id="filterJenisVerif" class="form-select form-select-sm" style="width:185px;" onchange="renderTabVerifikasi()">
+                <option value="PERLU_AKSI">Perlu Aksi (Pending &amp; Bon)</option>
+                <option value="TUNAI_PENDING">Tunai Belum Dicek</option>
+                <option value="BON_BELUM">Bon Belum Dibayar</option>
+                <option value="TUNAI_VALID">Tunai Terverifikasi</option>
+                <option value="BON_LUNAS">Bon Sudah Dibayar</option>
+                <option value="SEMUA">Semua Transaksi</option>
+              </select>
+              <input type="text" id="cariVerif" class="form-control form-control-sm" style="width:175px;" placeholder="Cari nama / ID..." oninput="renderTabVerifikasi()">
+              <input type="month" id="filterBulanVerif" class="form-control form-control-sm" style="width:148px;" onchange="sinkronFilterBulan(this.value)">
+            </div>
+          </div>
+          <div class="app-card-body p-0">
+            <div class="table-responsive">
+              <table class="table table-modern align-middle">
+                <thead>
+                  <tr>
+                    <th>Waktu &amp; ID</th>
+                    <th>Pegawai</th>
+                    <th>Rincian Barang</th>
+                    <th class="text-end">Nominal</th>
+                    <th class="text-center">Metode &amp; Status</th>
+                    <th class="text-center no-print">Verifikasi Pengelola</th>
+                  </tr>
+                </thead>
+                <tbody id="bodyVerifikasiTrx"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tabel 2: Rekap Bon Per Pegawai (Pelunasan Cepat & Pengingat WA) -->
+        <div class="app-card">
+          <div class="app-card-header">
+            <div>
+              <h6 class="section-title"><i class="bi bi-people-fill"></i> Rekap Tagihan Bon Per Pegawai</h6>
+              <small class="text-muted">Lunasi seluruh bon pegawai sekali klik atau kirim rincian tagihan lewat WhatsApp</small>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+              <select id="modeRekapBon" class="form-select form-select-sm" style="width:180px;" onchange="renderTabVerifikasi()">
+                <option value="BULAN">Bon Bulan Dipilih</option>
+                <option value="SEMUA">Semua Tunggakan Lintas Bulan</option>
+              </select>
+              <button type="button" class="btn btn-outline-emerald btn-sm" onclick="exportLaporanExcel('bon')">
+                <i class="bi bi-file-earmark-excel me-1"></i> Export Excel Bon
+              </button>
+              <button type="button" class="btn btn-emerald btn-sm" onclick="prosesLunasiBonMassal()">
+                <i class="bi bi-check2-all me-1"></i> Lunasi Semua
+              </button>
+            </div>
+          </div>
+          <div class="app-card-body p-0">
+            <div class="table-responsive">
+              <table class="table table-modern align-middle">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Nama Pegawai</th>
+                    <th>Jabatan</th>
+                    <th class="text-center">Jml Trx</th>
+                    <th class="text-end">Total Bon</th>
+                    <th class="text-end">Sudah Bayar</th>
+                    <th class="text-end">Belum Bayar</th>
+                    <th class="text-center">Status</th>
+                    <th class="text-center no-print">Aksi &amp; WA</th>
+                  </tr>
+                </thead>
+                <tbody id="bodyRekapBon"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= TAB 5: RIWAYAT & BATAL TRANSAKSI (ADMIN) ================= -->
       <div class="tab-pane fade" id="tab-riwayat">
         <div class="app-card">
           <div class="app-card-header">
             <div>
               <h5 class="section-title"><i class="bi bi-clock-history"></i> Riwayat Transaksi &amp; Pembatalan</h5>
-              <small class="text-muted">Membatalkan transaksi salah input otomatis mengembalikan stok barang ke Master Barang</small>
+              <small class="text-muted">Membatalkan transaksi salah input otomatis mengembalikan stok (kecuali transaksi tanpa potong stok)</small>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2 no-print">
-              <input type="text" id="cariRiwayat" class="form-control form-control-sm" style="width:200px;" placeholder="Cari nama / ID / barang..." oninput="renderTabelRiwayat()">
-              <input type="month" id="filterBulanRiwayat" class="form-control form-control-sm" style="width:150px;" onchange="sinkronFilterBulan(this.value)">
+              <input type="text" id="cariRiwayat" class="form-control form-control-sm" style="width:195px;" placeholder="Cari nama / ID / barang..." oninput="renderTabelRiwayat()">
+              <input type="month" id="filterBulanRiwayat" class="form-control form-control-sm" style="width:148px;" onchange="sinkronFilterBulan(this.value)">
               <button type="button" class="btn btn-outline-emerald btn-sm" onclick="exportLaporanExcel('riwayat')">
                 <i class="bi bi-file-earmark-excel me-1"></i> Export Excel
               </button>
@@ -532,84 +815,12 @@
                     <th>Rincian Barang</th>
                     <th class="text-end">Total Belanja</th>
                     <th class="text-end">Laba Kotor</th>
-                    <th class="text-center">Metode &amp; Bayar</th>
+                    <th class="text-center">Metode &amp; Verifikasi</th>
                     <th class="text-center">Status</th>
                     <th class="text-center no-print">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="bodyRiwayatTrx"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- ================= TAB 5: TAGIHAN BON / POTONG GAJI BENDAHARA (ADMIN) ================= -->
-      <div class="tab-pane fade" id="tab-bon">
-        <div class="row g-3 mb-3">
-          <div class="col-md-4">
-            <div class="kpi-card">
-              <div>
-                <div class="kpi-label">Total Potong Gaji Bulan Ini</div>
-                <div class="kpi-value text-primary num" id="bonTotalTagihan">Rp0</div>
-              </div>
-              <span class="kpi-icon bg-primary bg-opacity-10 text-primary"><i class="bi bi-receipt"></i></span>
-            </div>
-          </div>
-          <div class="col-md-4">
-            <div class="kpi-card">
-              <div>
-                <div class="kpi-label">Sudah Dilunasi</div>
-                <div class="kpi-value text-success num" id="bonTotalLunas">Rp0</div>
-              </div>
-              <span class="kpi-icon bg-success bg-opacity-10 text-success"><i class="bi bi-check-circle-fill"></i></span>
-            </div>
-          </div>
-          <div class="col-md-4">
-            <div class="kpi-card">
-              <div>
-                <div class="kpi-label">Sisa Tagihan Bendahara</div>
-                <div class="kpi-value text-danger num" id="bonTotalBelum">Rp0</div>
-              </div>
-              <span class="kpi-icon bg-danger bg-opacity-10 text-danger"><i class="bi bi-exclamation-circle-fill"></i></span>
-            </div>
-          </div>
-        </div>
-
-        <div class="app-card">
-          <div class="app-card-header">
-            <div>
-              <h5 class="section-title"><i class="bi bi-receipt-cutoff"></i> Rekap Tagihan Bon / Potong Gaji Bulanan</h5>
-              <small class="text-muted">Export daftar tagihan untuk diserahkan ke Bendahara Gaji, lalu tandai lunas saat pemotongan selesai</small>
-            </div>
-            <div class="d-flex flex-wrap align-items-center gap-2 no-print">
-              <input type="month" id="filterBulanBon" class="form-control form-control-sm" style="width:150px;" onchange="sinkronFilterBulan(this.value)">
-              <button type="button" class="btn btn-outline-emerald btn-sm" onclick="exportLaporanExcel('bon')">
-                <i class="bi bi-file-earmark-excel me-1"></i> Export Bendahara
-              </button>
-              <button type="button" class="btn btn-emerald btn-sm" onclick="prosesLunasiBonMassal()">
-                <i class="bi bi-check2-all me-1"></i> Lunasi Semua Bulan Ini
-              </button>
-            </div>
-          </div>
-          <div class="app-card-body p-0">
-            <div class="table-responsive">
-              <table class="table table-modern align-middle" id="tabelRekapBon">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>NIP / NIY</th>
-                    <th>Nama Pegawai</th>
-                    <th>Jabatan</th>
-                    <th class="text-center">Jml Trx</th>
-                    <th class="text-end">Total Bon</th>
-                    <th class="text-end">Sudah Lunas</th>
-                    <th class="text-end">Belum Lunas</th>
-                    <th class="text-center">Status</th>
-                    <th class="text-center no-print">Aksi &amp; WA</th>
-                  </tr>
-                </thead>
-                <tbody id="bodyRekapBon"></tbody>
               </table>
             </div>
           </div>
@@ -692,7 +903,7 @@
             </div>
           </div>
 
-          <!-- Kanan: Pencatatan Simpanan Anggota (Searchable Dropdown Pegawai) -->
+          <!-- Kanan: Pencatatan Simpanan Anggota -->
           <div class="col-lg-6">
             <div class="app-card mb-3">
               <div class="app-card-header">
@@ -742,7 +953,7 @@
                 <div id="formSimpMassal" class="row g-2 d-none">
                   <div class="col-12">
                     <div class="alert alert-info py-2 px-3 small mb-1">
-                      Mencatat iuran otomatis untuk <strong>seluruh pegawai berstatus Aktif</strong> dalam satu kali klik.
+                      Mencatat iuran otomatis untuk <strong>seluruh pegawai aktif</strong> (otomatis melewati yang sudah tercatat di bulan sama).
                     </div>
                   </div>
                   <div class="col-4">
@@ -761,7 +972,7 @@
                     <input type="number" id="simpMassalNominal" class="form-control form-control-sm num" value="25000" min="1000">
                   </div>
                   <div class="col-12">
-                    <input type="text" id="simpMassalKet" class="form-control form-control-sm" placeholder="Keterangan (misal: Potong gaji simpanan wajib bulanan)">
+                    <input type="text" id="simpMassalKet" class="form-control form-control-sm" placeholder="Keterangan (misal: Iuran simpanan wajib bulanan)">
                   </div>
                   <div class="col-12 mt-2">
                     <button type="button" class="btn btn-primary btn-sm w-100 fw-semibold" onclick="prosesSimpananMassal()">
@@ -801,9 +1012,15 @@
       <!-- ================= TAB 7: PERHITUNGAN, SLIP LEBARAN & EXPORT SHU ================= -->
       <div class="tab-pane fade" id="tab-shu">
         <!-- Peringatan Otomatis jika Porsi Jasa Simpanan > 0% tapi Simpanan Kosong -->
-        <div id="alertSimpananKosong" class="alert alert-warning d-none py-2 px-3 mb-3 small rounded-3 no-print">
+        <div id="alertSimpananKosong" class="alert alert-warning d-none py-2 px-3 mb-2 small rounded-3 no-print">
           <i class="bi bi-info-circle-fill me-1"></i>
           <strong>Perhatian Pengelola:</strong> Porsi <strong>SHU Jasa Simpanan</strong> saat ini aktif (&gt; 0%), tetapi belum ada data simpanan yang tercatat pada tahun ini. Catat simpanan di tab <em>Biaya &amp; Simpanan</em>, atau ubah porsi Jasa Belanja menjadi <strong>100%</strong> dan Jasa Simpanan <strong>0%</strong> di <em>Panel Admin</em>.
+        </div>
+
+        <!-- Info Transaksi Lama Tanpa HPP (Import Pertengahan Periode) -->
+        <div id="alertTrxTanpaHpp" class="alert alert-info d-none py-2 px-3 mb-3 small rounded-3 no-print admin-only">
+          <i class="bi bi-journal-check me-1"></i>
+          <strong>Catatan Data Pertengahan Periode:</strong> <span id="txtInfoTanpaHpp"></span>
         </div>
 
         <!-- Baris KPI Keuangan Tahunan -->
@@ -924,7 +1141,7 @@
         </div>
       </div>
 
-      <!-- ================= TAB 8: STOK, OPNAME & MASTER ANGGOTA (ADMIN) ================= -->
+      <!-- ================= TAB 8: STOK, OPNAME, RIWAYAT HARGA & ANGGOTA (ADMIN) ================= -->
       <div class="tab-pane fade" id="tab-master">
         <!-- Daftar Belanja Kulakan Otomatis (Stok Menipis) -->
         <div id="cardStokMenipis" class="app-card mb-3 border-warning d-none">
@@ -954,15 +1171,15 @@
         </div>
 
         <div class="row g-3">
-          <!-- Kiri: Master Barang & Log Opname -->
+          <!-- Kiri: Master Barang, Log Opname & Riwayat Perubahan Harga -->
           <div class="col-lg-7">
             <div class="app-card mb-3">
               <div class="app-card-header">
                 <h6 class="section-title"><i class="bi bi-box-seam-fill"></i> Daftar Master Barang, HPP &amp; Stok</h6>
-                <input type="text" id="cariBarangMaster" class="form-control form-control-sm" style="width:210px;" placeholder="Cari barang / barcode..." oninput="renderMasterBarang()">
+                <input type="text" id="cariBarangMaster" class="form-control form-control-sm" style="width:205px;" placeholder="Cari barang / barcode..." oninput="renderMasterBarang()">
               </div>
               <div class="app-card-body p-0">
-                <div class="table-responsive" style="max-height:420px; overflow-y:auto;">
+                <div class="table-responsive" style="max-height:390px; overflow-y:auto;">
                   <table class="table table-modern align-middle">
                     <thead class="sticky-top">
                       <tr>
@@ -980,12 +1197,34 @@
               </div>
             </div>
 
+            <div class="app-card mb-3">
+              <div class="app-card-header">
+                <h6 class="section-title"><i class="bi bi-graph-up"></i> Log Riwayat Perubahan Harga Kulak &amp; Jual</h6>
+              </div>
+              <div class="app-card-body p-0">
+                <div class="table-responsive" style="max-height:220px; overflow-y:auto;">
+                  <table class="table table-modern align-middle">
+                    <thead class="sticky-top">
+                      <tr>
+                        <th>Waktu</th>
+                        <th>Barang</th>
+                        <th class="text-end">Kulak (Lama → Baru)</th>
+                        <th class="text-end">Jual (Lama → Baru)</th>
+                        <th>Ket.</th>
+                      </tr>
+                    </thead>
+                    <tbody id="bodyRiwayatHarga"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
             <div class="app-card">
               <div class="app-card-header">
                 <h6 class="section-title"><i class="bi bi-clipboard-data"></i> Log Audit Stok Opname Terbaru</h6>
               </div>
               <div class="app-card-body p-0">
-                <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+                <div class="table-responsive" style="max-height:220px; overflow-y:auto;">
                   <table class="table table-modern align-middle">
                     <thead class="sticky-top">
                       <tr>
@@ -1033,10 +1272,10 @@
             <div class="app-card">
               <div class="app-card-header">
                 <h6 class="section-title"><i class="bi bi-people-fill"></i> Daftar Pegawai Terdaftar</h6>
-                <input type="text" id="cariAnggotaMaster" class="form-control form-control-sm" style="width:170px;" placeholder="Cari pegawai..." oninput="renderMasterAnggota()">
+                <input type="text" id="cariAnggotaMaster" class="form-control form-control-sm" style="width:165px;" placeholder="Cari pegawai..." oninput="renderMasterAnggota()">
               </div>
               <div class="app-card-body p-0">
-                <div class="table-responsive" style="max-height:460px; overflow-y:auto;">
+                <div class="table-responsive" style="max-height:480px; overflow-y:auto;">
                   <table class="table table-modern align-middle">
                     <thead class="sticky-top">
                       <tr>
@@ -1054,16 +1293,17 @@
         </div>
       </div>
 
-      <!-- ================= TAB 9: PANEL PENGATURAN ADMIN & TUTUP BUKU ================= -->
+      <!-- ================= TAB 9: PANEL PENGATURAN ADMIN, LINK DEPLOYMENT, EXPORT/IMPORT EXCEL ================= -->
       <div class="tab-pane fade" id="tab-admin">
         <div class="row g-3">
-          <!-- Kiri: Pengaturan Visibilitas, Parameter SHU & Template WA -->
-          <div class="col-lg-8">
-            <div class="app-card">
+
+          <!-- Kolom Kiri: Pengaturan Koperasi, AI Key & Link Deployment -->
+          <div class="col-lg-7">
+            <div class="app-card mb-3">
               <div class="app-card-header">
                 <div>
                   <h5 class="section-title"><i class="bi bi-sliders"></i> Panel Pengaturan Pengelola Koperasi</h5>
-                  <small class="text-muted">Kontrol privasi layar publik, rumus SHU 2 komponen, PIN Admin, &amp; template WhatsApp</small>
+                  <small class="text-muted">Privasi layar publik, rumus SHU, Gemini AI Key, PIN Admin, &amp; template WhatsApp</small>
                 </div>
               </div>
               <div class="app-card-body">
@@ -1075,7 +1315,6 @@
                       <div class="form-check form-switch mb-2">
                         <input class="form-check-input" type="checkbox" id="setTampilSHU">
                         <label class="form-check-label fw-semibold small" for="setTampilSHU">Tampilkan Tab "SHU &amp; Slip Lebaran" ke Publik</label>
-                        <div class="form-text mt-0">Matikan untuk harian. Nyalakan menjelang pembagian SHU (Laba &amp; Biaya tetap tersembunyi).</div>
                       </div>
                       <div class="form-check form-switch mb-2">
                         <input class="form-check-input" type="checkbox" id="setTampilWajib">
@@ -1109,17 +1348,34 @@
                     <label for="setPersenJasaSimpanan" class="form-label small fw-semibold">Porsi Jasa Simpanan (%)</label>
                     <input type="number" id="setPersenJasaSimpanan" class="form-control form-control-sm num" min="0" max="100" oninput="sinkronPorsiSHU('SIMPANAN')">
                   </div>
+
+                  <!-- Gemini API Key untuk Fitur Scan Nota Kulakan AI -->
                   <div class="col-12">
-                    <small class="text-muted">Tips: Isi Jasa Belanja <strong>100%</strong> dan Jasa Simpanan <strong>0%</strong> jika koperasi tidak memakai sistem simpanan.</small>
+                    <div class="p-3 bg-light rounded-3 border">
+                      <div class="d-flex justify-content-between align-items-center mb-1">
+                        <label for="setGeminiApiKey" class="form-label small fw-bold mb-0">
+                          <i class="bi bi-stars text-success me-1"></i> Gemini API Key (Untuk Scan Foto Nota Kulakan AI)
+                        </label>
+                        <span id="badgeStatusGeminiAdmin" class="badge badge-soft-secondary">Belum Diatur</span>
+                      </div>
+                      <input type="password" id="setGeminiApiKey" class="form-control form-control-sm mb-1" placeholder="Tempel API Key dari aistudio.google.com (kosongkan jika tidak mengubah)">
+                      <div class="d-flex justify-content-between align-items-center flex-wrap gap-1">
+                        <small class="text-muted">Disimpan aman di server Apps Script (tidak pernah diekspos ke publik).</small>
+                        <div class="form-check mb-0">
+                          <input class="form-check-input" type="checkbox" id="chkHapusGeminiKey">
+                          <label class="form-check-label small text-danger" for="chkHapusGeminiKey">Hapus Key</label>
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
                   <!-- Template Pesan WhatsApp -->
                   <div class="col-12">
-                    <label for="setPesanWaWajib" class="form-label small fw-semibold">Template WA Wajib Belanja (Variabel: <code>{NAMA}</code>, <code>{BULAN}</code>, <code>{KURANG}</code>)</label>
+                    <label for="setPesanWaWajib" class="form-label small fw-semibold">Template WA Wajib Belanja (<code>{NAMA}</code>, <code>{BULAN}</code>, <code>{KURANG}</code>)</label>
                     <textarea id="setPesanWaWajib" class="form-control form-control-sm" rows="2"></textarea>
                   </div>
                   <div class="col-12">
-                    <label for="setPesanWaBon" class="form-label small fw-semibold">Template WA Potong Gaji (Variabel: <code>{NAMA}</code>, <code>{BULAN}</code>, <code>{TAGIHAN}</code>)</label>
+                    <label for="setPesanWaBon" class="form-label small fw-semibold">Template WA Tagihan Bon (<code>{NAMA}</code>, <code>{BULAN}</code>, <code>{TAGIHAN}</code>)</label>
                     <textarea id="setPesanWaBon" class="form-control form-control-sm" rows="2"></textarea>
                   </div>
 
@@ -1129,7 +1385,7 @@
                     <input type="password" id="setPinBaru" class="form-control form-control-sm" placeholder="Kosongkan jika tetap pakai PIN lama">
                   </div>
 
-                  <div class="col-12 pt-2">
+                  <div class="col-12 pt-1">
                     <button type="button" class="btn btn-emerald w-100 py-2" onclick="simpanPengaturan()">
                       <i class="bi bi-check2-all me-1"></i> Simpan Seluruh Pengaturan Admin
                     </button>
@@ -1137,31 +1393,130 @@
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- Kanan: Arsip Tutup Buku Tahunan (RAT) -->
-          <div class="col-lg-4">
-            <div class="app-card h-100 border-primary">
-              <div class="app-card-header">
-                <h5 class="section-title text-primary"><i class="bi bi-archive-fill text-primary"></i> Arsip Tutup Buku Tahunan</h5>
+            <!-- Koneksi Server / Link Deployment (Dipindah ke Dalam Pengelola) -->
+            <div class="app-card border-dark">
+              <div class="app-card-header bg-dark text-white">
+                <h6 class="section-title text-white"><i class="bi bi-link-45deg text-warning"></i> Link Deployment Server Google Sheet (Khusus Pengelola)</h6>
               </div>
-              <div class="app-card-body d-flex flex-column">
-                <p class="small text-muted">
-                  Menyalin rekap final keuangan, Laba Bersih, dan perolehan SHU setiap pegawai ke dalam <strong>sheet arsip permanen</strong> (contoh: <code>Arsip_SHU_2026</code>) di file Google Sheet sebagai dokumen resmi Rapat Anggota Tahunan (RAT).
-                </p>
-                <div class="mb-3">
-                  <label for="arsipTahunInput" class="form-label small fw-semibold">Pilih Tahun Buku</label>
-                  <input type="number" id="arsipTahunInput" class="form-control fw-bold text-center num">
+              <div class="app-card-body">
+                <label for="adminApiUrlInput" class="form-label small fw-semibold">URL Web App Apps Script (<code>/exec</code>)</label>
+                <div class="input-group input-group-sm mb-2">
+                  <input type="url" id="adminApiUrlInput" class="form-control" placeholder="https://script.google.com/macros/s/.../exec">
+                  <button type="button" class="btn btn-emerald" onclick="simpanApiConfigAdmin()">Simpan &amp; Hubungkan</button>
                 </div>
-                <button type="button" class="btn btn-primary w-100 py-2 fw-semibold" onclick="prosesArsipTutupBuku()">
-                  <i class="bi bi-folder-check me-1"></i> Buat Sheet Arsip Tutup Buku
-                </button>
-                <div class="alert alert-light border small text-muted mt-3 mb-0">
-                  <i class="bi bi-info-circle me-1"></i> Aman dijalankan berulang kali: jika sheet tahun yang sama sudah ada, sistem memperbarui isinya tanpa menghapus log transaksi.
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                  <small id="txtStatusApiAdmin" class="text-muted"></small>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="resetApiConfigDefault()">Reset ke Default app.js</button>
                 </div>
               </div>
             </div>
           </div>
+
+          <!-- Kolom Kanan: Export/Import Excel Multi-Sheet, Migrasi DB V6 & Arsip RAT -->
+          <div class="col-lg-5">
+            <!-- KARTU EXPORT & IMPORT DATA EXCEL (.xlsx) LENGKAP -->
+            <div class="app-card mb-3 border-success">
+              <div class="app-card-header bg-success bg-opacity-10">
+                <h5 class="section-title text-success"><i class="bi bi-file-earmark-excel-fill text-success"></i> Export &amp; Import Data Excel (.xlsx)</h5>
+              </div>
+              <div class="app-card-body">
+                <p class="small text-muted mb-2">
+                  Mendukung backup penuh seluruh database maupun <strong>import data lama (pertengahan periode)</strong>: data tanpa harga kulak/HPP, perubahan harga, kulakan, belanja, anggota, simpanan, hingga opname.
+                </p>
+
+                <!-- Tombol Export & Template -->
+                <div class="d-grid gap-2 mb-3">
+                  <button type="button" class="btn btn-emerald btn-sm fw-semibold" onclick="exportBackupExcelLengkap()">
+                    <i class="bi bi-cloud-download-fill me-1"></i> Export Semua Data ke Excel (.xlsx Multi-Sheet)
+                  </button>
+                  <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="downloadTemplateImportExcel()">
+                    <i class="bi bi-file-earmark-arrow-down me-1"></i> Unduh Template Excel Import Data Lama (.xlsx)
+                  </button>
+                </div>
+
+                <hr class="my-3">
+
+                <!-- Form Import Excel -->
+                <h6 class="fw-bold small text-uppercase text-dark mb-2"><i class="bi bi-cloud-upload-fill text-primary me-1"></i> Import File Excel (.xlsx / .xls)</h6>
+                <input type="file" id="inputFileImportExcel" accept=".xlsx,.xls" class="form-control form-control-sm mb-2" onchange="handlePilihFileImportExcel(this)">
+
+                <div class="row g-2 mb-2">
+                  <div class="col-6">
+                    <label for="importModeMaster" class="form-label small fw-semibold mb-1">Data Master Duplikat</label>
+                    <select id="importModeMaster" class="form-select form-select-sm">
+                      <option value="SKIP">Lewati yang Sudah Ada</option>
+                      <option value="UPSERT">Update Harga &amp; Data</option>
+                    </select>
+                  </div>
+                  <div class="col-6">
+                    <label for="importModeHpp" class="form-label small fw-semibold mb-1">Transaksi Lama Tanpa HPP</label>
+                    <select id="importModeHpp" class="form-select form-select-sm" onchange="document.getElementById('wrapImportPersenMargin').classList.toggle('d-none', this.value !== 'ESTIMASI_MARGIN')">
+                      <option value="TANPA_HPP">Catat Tanpa HPP (Laba = 0)</option>
+                      <option value="ESTIMASI_MARGIN">Estimasi Margin (%)</option>
+                    </select>
+                  </div>
+                  <div class="col-12 d-none" id="wrapImportPersenMargin">
+                    <label for="importPersenMargin" class="form-label small fw-semibold mb-1">Persentase Estimasi Laba dari Harga Jual (%)</label>
+                    <input type="number" id="importPersenMargin" class="form-control form-control-sm num" value="10" min="1" max="80">
+                  </div>
+                </div>
+
+                <div class="bg-light border rounded-3 p-2 mb-2 small">
+                  <div class="form-check mb-1">
+                    <input class="form-check-input" type="checkbox" id="chkImportAutoAnggota" checked>
+                    <label class="form-check-label" for="chkImportAutoAnggota">Otomatis buat anggota baru jika nama di transaksi belum ada</label>
+                  </div>
+                  <div class="form-check mb-1">
+                    <input class="form-check-input" type="checkbox" id="chkImportTimpaStok">
+                    <label class="form-check-label" for="chkImportTimpaStok">Timpa stok barang saat update Master Barang (default: stok saat ini aman)</label>
+                  </div>
+                  <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="chkImportUpdateStokKulak">
+                    <label class="form-check-label" for="chkImportUpdateStokKulak">Tambah stok saat import Log Kulakan (kosongkan untuk data lampau)</label>
+                  </div>
+                </div>
+
+                <!-- Preview Sheet Terdeteksi -->
+                <div id="wrapPreviewImportExcel" class="d-none">
+                  <div class="small fw-bold text-success mb-1">Sheet Excel Terdeteksi (Pilih yang akan diimport):</div>
+                  <div id="listSheetImportPreview" class="border rounded-3 p-2 mb-2 bg-white small" style="max-height:190px; overflow-y:auto;"></div>
+                  <button type="button" id="btnEksekusiImportExcel" class="btn btn-primary btn-sm w-100 fw-bold" onclick="prosesImportExcelKeServer()">
+                    <i class="bi bi-database-fill-add me-1"></i> Mulai Import Sheet Terpilih ke Database
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- KARTU MIGRASI DATABASE V5 -> V6 & ARSIP TUTUP BUKU -->
+            <div class="app-card border-primary">
+              <div class="app-card-header">
+                <h6 class="section-title text-primary"><i class="bi bi-archive-fill text-primary"></i> Migrasi V6 &amp; Arsip Tutup Buku RAT</h6>
+              </div>
+              <div class="app-card-body">
+                <div class="mb-3 pb-3 border-bottom">
+                  <div class="fw-bold small mb-1">Inisiasi / Konversi Database Lama (V5 → V6)</div>
+                  <p class="small text-muted mb-2">
+                    Menambahkan kolom Verifikasi Pembayaran, Flag HPP, sheet <code>Riwayat_Harga</code>, serta mengonversi label lama (<em>Potong Gaji / Tunai QRIS</em>) menjadi <em>Bon / Tunai</em> secara aman.
+                  </p>
+                  <button type="button" class="btn btn-outline-primary btn-sm w-100 fw-semibold" onclick="jalankanMigrasiV6()">
+                    <i class="bi bi-database-up me-1"></i> Jalankan Inisiasi / Migrasi Database V6
+                  </button>
+                </div>
+
+                <div class="fw-bold small mb-1">Arsip Tutup Buku Tahunan (RAT)</div>
+                <div class="input-group input-group-sm mb-2">
+                  <span class="input-group-text">Tahun</span>
+                  <input type="number" id="arsipTahunInput" class="form-control fw-bold text-center num">
+                  <button type="button" class="btn btn-primary fw-semibold" onclick="prosesArsipTutupBuku()">
+                    <i class="bi bi-folder-check me-1"></i> Buat Arsip
+                  </button>
+                </div>
+                <small class="text-muted d-block">Menyalin rekap final keuangan &amp; SHU ke sheet permanen <code>Arsip_SHU_[Tahun]</code>.</small>
+              </div>
+            </div>
+          </div>
+
         </div>
       </div>
 
@@ -1175,34 +1530,7 @@
 
 <!-- ==================== MODAL DIALOG IN-APP ==================== -->
 
-<!-- 0A. Modal Konfigurasi URL API Container Google Sheet -->
-<div class="modal fade" id="modalApiConfig" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content border-0 shadow">
-      <div class="modal-header bg-dark text-white py-2">
-        <h6 class="modal-title fw-bold"><i class="bi bi-link-45deg me-1"></i> Koneksi Server Google Sheet (Apps Script)</h6>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
-      </div>
-      <div class="modal-body">
-        <p class="small text-muted mb-2">
-          Tempelkan URL Web App dari deployment <code>Code.gs</code> pada file Google Sheet koperasi Anda (berakhiran <code>/exec</code>).
-        </p>
-        <label for="inputApiUrl" class="form-label small fw-semibold">URL Web App Apps Script</label>
-        <input type="url" id="inputApiUrl" class="form-control form-control-sm mb-2" placeholder="https://script.google.com/macros/s/.../exec">
-        <div id="txtStatusApiModal" class="small text-muted"></div>
-      </div>
-      <div class="modal-footer py-2 d-flex justify-content-between">
-        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="resetApiConfigDefault()">Reset Default</button>
-        <div class="d-flex gap-2">
-          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Tutup</button>
-          <button type="button" class="btn btn-emerald btn-sm" onclick="simpanApiConfig()">Simpan &amp; Hubungkan</button>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- 0B. Modal Konfirmasi Kustom (Pengganti confirm() tanpa pop-up browser) -->
+<!-- 1. Modal Konfirmasi Kustom -->
 <div class="modal fade" id="modalKonfirmasi" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-0 shadow">
@@ -1221,7 +1549,7 @@
   </div>
 </div>
 
-<!-- 1. Modal Login PIN Pengelola -->
+<!-- 2. Modal Login PIN Pengelola -->
 <div class="modal fade" id="modalPinAdmin" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-sm modal-dialog-centered">
     <div class="modal-content border-0 shadow">
@@ -1232,7 +1560,7 @@
       <div class="modal-body">
         <label for="inputPinLogin" class="form-label small fw-semibold">Masukkan PIN Pengelola</label>
         <input type="password" id="inputPinLogin" class="form-control text-center fs-5 fw-bold" placeholder="••••••" onkeypress="if(event.key==='Enter') prosesLoginAdmin()">
-        <small class="text-muted d-block mt-2">Membuka Kulakan, Batal Transaksi, Potong Gaji, Biaya, SHU, dan Pengaturan.</small>
+        <small class="text-muted d-block mt-2">Membuka Verifikasi Bayar, Kulakan &amp; Nota AI, Tanggal Manual, Export/Import Excel, &amp; Pengaturan.</small>
       </div>
       <div class="modal-footer py-2">
         <button type="button" class="btn btn-emerald w-100" onclick="prosesLoginAdmin()">Buka Menu Pengelola</button>
@@ -1241,7 +1569,7 @@
   </div>
 </div>
 
-<!-- 2. Modal Edit Master Barang -->
+<!-- 3. Modal Edit Master Barang -->
 <div class="modal fade" id="modalEditBarang" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-0 shadow">
@@ -1285,7 +1613,7 @@
   </div>
 </div>
 
-<!-- 3. Modal Stok Opname / Penyesuaian Fisik -->
+<!-- 4. Modal Stok Opname / Penyesuaian Fisik -->
 <div class="modal fade" id="modalOpname" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-0 shadow">
@@ -1322,7 +1650,7 @@
   </div>
 </div>
 
-<!-- 4. Modal Edit Pegawai / Status Aktif-Nonaktif -->
+<!-- 5. Modal Edit Pegawai / Status Aktif-Nonaktif -->
 <div class="modal fade" id="modalEditAnggota" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-0 shadow">
@@ -1369,7 +1697,54 @@
   </div>
 </div>
 
-<!-- Bootstrap JS & Aplikasi Utama V5.1 -->
+<!-- 6. Modal Scan Barcode Cepat untuk Barang Baru dari Foto Nota AI -->
+<div class="modal fade" id="modalScanNotaBarcode" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header bg-dark text-white py-2">
+        <h6 class="modal-title fw-bold"><i class="bi bi-upc-scan me-1"></i> Scan Barcode Barang Nota</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small mb-2">Barang: <strong id="notaScanTargetLabel" class="text-success">-</strong></div>
+        <div id="scannerShellNOTA" class="scanner-shell active mb-2">
+          <div class="scanner-toolbar">
+            <select id="camSelectNOTA" class="form-select form-select-sm" onchange="gantiKameraAktif('NOTA', this.value)" title="Pilih Kamera"></select>
+            <div class="d-flex align-items-center gap-1">
+              <select id="zoomSelectNOTA" class="form-select form-select-sm" style="width:66px;" onchange="aturZoomScanner('NOTA', this.value)">
+                <option value="1" selected>1x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+              </select>
+              <button id="btnEnhanceNOTA" type="button" class="btn btn-outline-secondary btn-sm" onclick="toggleAutoEnhance('NOTA')" title="Auto-Enhance (Default Mati)">
+                <i class="bi bi-magic"></i>
+              </button>
+              <button id="btnTorchNOTA" type="button" class="btn btn-outline-warning btn-sm d-none" onclick="toggleSenterKamera('NOTA')">
+                <i class="bi bi-lightning-charge-fill"></i>
+              </button>
+            </div>
+          </div>
+          <div class="scanner-viewport-wrap">
+            <div id="readerNOTA" class="scanner-viewport"></div>
+            <div class="scanner-guide-overlay">
+              <div class="scanner-guide-box"><div class="scanner-laser"></div></div>
+            </div>
+          </div>
+          <div class="scanner-footer-bar">
+            <span><span class="live-dot me-1"></span><span id="statusScanNOTA">Arahkan kamera ke barcode kemasan barang...</span></span>
+            <span id="badgeEnhanceNOTA" class="badge bg-secondary">Normal (1x)</span>
+          </div>
+        </div>
+        <div class="input-group input-group-sm">
+          <input type="text" id="notaScanManualInput" class="form-control" placeholder="Atau scan USB / ketik manual lalu klik Pakai..." onkeypress="if(event.key==='Enter') terapkanBarcodeManualNota()">
+          <button type="button" class="btn btn-emerald" onclick="terapkanBarcodeManualNota()">Pakai Kode</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Bootstrap JS & Aplikasi Utama V6 -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="app.js"></script>
 </body>
