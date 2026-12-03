@@ -9,7 +9,7 @@
  */
 
 // URL default Web App Apps Script Anda (dipertahankan dari versi sebelumnya)
-const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbz5fBiPu2iEc6wYiSmf8apd0FwnVTVSOF1QLHMRlQnv/dev';
+const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzeKY5GpbUvw3CCITIO-xlfIKBYyYu4A4s3XQzWl7yKOiGT-TN-IgSw17jwdfibgiwxVA/exec';
 const API_URL_STORAGE_KEY = 'KOPERASI_V5_API_URL';
 const LAST_MANUAL_DATE_KEY = 'KOPERASI_V6_LAST_MANUAL_DATE';
 
