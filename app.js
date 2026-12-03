@@ -9,7 +9,7 @@
  */
 
 // URL default Web App Apps Script Anda (dipertahankan dari versi sebelumnya)
-const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzphNI6Plcw6qsaOSxBWk0EM-WcOQ7e1Qq8F-EDk613fad0uJi9VXQqYkhFSpAvSkt8vQ/exec';
+const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbz5fBiPu2iEc6wYiSmf8apd0FwnVTVSOF1QLHMRlQnv/dev';
 const API_URL_STORAGE_KEY = 'KOPERASI_V5_API_URL';
 const LAST_MANUAL_DATE_KEY = 'KOPERASI_V6_LAST_MANUAL_DATE';
 
@@ -1685,7 +1685,8 @@ function handlePilihFileNota(inputEl) {
     const img = new Image();
     img.onload = () => {
       // Kompres gambar di sisi klien (max 1400px, JPEG 82%) agar pembacaan AI cepat & hemat kuota
-      const maxDim = 1400;
+      // Jaga ketajaman tulisan kecil pada nota vertikal panjang (max 2200px, JPEG 88%)
+      const maxDim = 2200;
       let w = img.width;
       let h = img.height;
       if (w > maxDim || h > maxDim) {
@@ -1702,7 +1703,7 @@ function handlePilihFileNota(inputEl) {
       c.height = h;
       const ctx = c.getContext('2d');
       ctx.drawImage(img, 0, 0, w, h);
-      const dataUrl = c.toDataURL('image/jpeg', 0.82);
+      const dataUrl = c.toDataURL('image/jpeg', 0.88);
 
       NOTA_IMAGE_BASE64 = dataUrl.split(',')[1] || '';
       NOTA_IMAGE_MIME = 'image/jpeg';
